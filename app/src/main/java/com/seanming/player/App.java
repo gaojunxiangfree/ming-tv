@@ -32,8 +32,25 @@ public class App extends Application {
         PrefUtils.init(this);
         SpiderManager.init(this);
         ApiConfig.init(this);
+        installGlideOkHttp();
         // 常驻本地代理服务(影视仓 9978 端口): 承载爬虫 /proxy 中转, 缺它部分源取不到数据
         LocalProxyServer.get().start(this);
+    }
+
+    /**
+     * 海报等图片统一走 OkHttp: 复用全局连接池与 HTTP/2 多路复用,
+     * 首页同时加载多张海报时不必为每张图重新握手, 明显加快出图.
+     */
+    private void installGlideOkHttp() {
+        try {
+            com.bumptech.glide.Glide.get(this).getRegistry().replace(
+                    com.bumptech.glide.load.model.GlideUrl.class,
+                    java.io.InputStream.class,
+                    new com.bumptech.glide.integration.okhttp3.OkHttpUrlLoader.Factory(
+                            com.seanming.player.util.OkHttpUtil.client()));
+        } catch (Throwable t) {
+            Log.w("App", "Glide OkHttp 集成失败, 回退默认加载器", t);
+        }
     }
 
     /**

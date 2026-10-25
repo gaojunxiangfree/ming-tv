@@ -57,8 +57,10 @@ public class SearchActivity extends AppCompatActivity {
     /** 键盘键位(与影视仓 SearchKeyboard 完全一致的顺序) */
     private static final String KEY_REMOTE = "远程搜索";
     private static final String KEY_DEL = "⌫ 删除";
+    /** 调起系统输入法(手机/带输入法的电视盒子可打中文, 自带字母键盘只作遥控器兜底) */
+    private static final String KEY_IME = "⌨ 输入法";
     private static final String[] KEY_SEQ = {
-            KEY_REMOTE, KEY_DEL,
+            KEY_REMOTE, KEY_DEL, KEY_IME,
             "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
             "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
             "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"
@@ -128,6 +130,8 @@ public class SearchActivity extends AppCompatActivity {
             }
             return false;
         });
+        // 点输入框主动调起系统输入法(手机可打中文); 无输入法的盒子会自动忽略
+        etKeyword.setOnClickListener(v -> showIme());
 
         renderHistory();
         loadHotRank();
@@ -209,16 +213,27 @@ public class SearchActivity extends AppCompatActivity {
         return key;
     }
 
-    /** 键盘点击: 0=远程搜索(扫码), 1=删除(退格), 其余=追加字符 */
+    /** 键盘点击: 0=远程搜索(扫码), 1=删除(退格), 2=调起系统输入法, 其余=追加字符 */
     private void onKeyClicked(int keyIndex) {
         if (keyIndex == 0) {
             showRemoteSearchDialog();
         } else if (keyIndex == 1) {
             backspace();
+        } else if (keyIndex == 2) {
+            showIme();
         } else {
             etKeyword.append(KEY_SEQ[keyIndex]);
             etKeyword.setSelection(etKeyword.getText().length());
         }
+    }
+
+    /** 调起系统输入法: 手机可直接打中文; 无输入法的电视盒子会静默失败, 仍可用自带字母键盘 */
+    private void showIme() {
+        etKeyword.requestFocus();
+        etKeyword.setSelection(etKeyword.getText().length());
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(etKeyword, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
     }
 
     private void backspace() {
@@ -232,6 +247,8 @@ public class SearchActivity extends AppCompatActivity {
     // ==================== 搜索历史 ====================
 
     private void saveHistory(String key) {
+        // 无痕浏览: 不记录任何搜索历史
+        if ("1".equals(PrefUtils.get(PrefUtils.K_INCOGNITO, "0"))) return;
         List<String> list = loadHistoryList();
         list.remove(key);
         list.add(0, key);
@@ -257,6 +274,10 @@ public class SearchActivity extends AppCompatActivity {
 
     private void renderHistory() {
         List<String> history = loadHistoryList();
+        // 无痕浏览: 不展示搜索历史
+        if ("1".equals(PrefUtils.get(PrefUtils.K_INCOGNITO, "0"))) {
+            history = new ArrayList<>();
+        }
         historyContainer.removeAllViews();
         historyTitleBar.setVisibility(history.isEmpty() ? View.GONE : View.VISIBLE);
         for (String word : history) {

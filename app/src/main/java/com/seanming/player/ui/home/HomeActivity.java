@@ -68,6 +68,15 @@ public class HomeActivity extends AppCompatActivity {
     private int currentPage = 1;
     private int pageCount = 1;
     private boolean loading;
+    /** 首页推荐位加载中, 用于避免同一站点被并发重复请求 */
+    private boolean homeLoading;
+    private String loadingSiteKey;
+    /** 加载超过 15 秒时的提示: 部分网盘/爬虫站点首次初始化很慢, 提示用户可切站 */
+    private final Runnable slowTipRunnable = () -> {
+        if (homeLoading) {
+            showStatus("该站点首次初始化较慢，可点右上角「线路」切换其他站点");
+        }
+    };
 
     /** 实时时钟, 每秒刷新一次显示本机日期时间 */
     private final Handler clockHandler = new Handler(Looper.getMainLooper());
@@ -178,6 +187,8 @@ public class HomeActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 配置尚未加载完时由 loadHome 的回调负责加载, 这里不重复触发
+        if (!ApiConfig.get().isLoaded()) return;
         // 设置页可能切换了接口或站点, 用 key 比较避免引用陷阱
         Site home = ApiConfig.get().getHomeSite();
         if (home == null) return;
@@ -194,6 +205,23 @@ public class HomeActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         clockHandler.removeCallbacks(clockTicker);
+    }
+
+    @Override
+    public void onBackPressed() {
+        // 第一次返回: 不管焦点在网格还是其它功能键, 都先回到第一行的"线路", 不退出
+        View site = findViewById(R.id.btnSwitchSite);
+        if (site != null && !site.isFocused() && site.requestFocus()) return;
+        // 焦点已在"线路": 二次确认退出, 避免误触直接退出应用
+        new AlertDialog.Builder(this)
+                .setTitle("退出应用")
+                .setMessage("确定要退出茗TV吗？")
+                .setPositiveButton("退出", (d, w) -> {
+                    d.dismiss();
+                    finish();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void loadHome() {
@@ -219,11 +247,17 @@ public class HomeActivity extends AppCompatActivity {
     }
 
     private void initSite() {
-        currentSite = ApiConfig.get().getHomeSite();
-        if (currentSite == null) {
+        Site target = ApiConfig.get().getHomeSite();
+        if (target == null) {
             showStatus(getString(R.string.msg_no_api));
             return;
         }
+        // 去重: onResume 与 loadLast 回调可能同时触发同一站点的首页加载,
+        // 重复请求会在单连接限速下互相抢带宽, 让首页慢一倍
+        if (homeLoading && target.getKey().equals(loadingSiteKey)) return;
+        homeLoading = true;
+        loadingSiteKey = target.getKey();
+        currentSite = target;
         tvSiteName.setText(currentSite.getName());
         // 顶部日期时间 = 本机时间, 格式 yyyy年MM月dd日 HH:mm:ss, 每秒刷新
         tvUpdateDate.setText(new SimpleDateFormat("yyyy年MM月dd日 HH:mm:ss", Locale.getDefault())
@@ -233,10 +267,15 @@ public class HomeActivity extends AppCompatActivity {
         currentPage = 1;
         pageCount = 1;
         showStatus(getString(R.string.msg_loading));
+        // 部分网盘/爬虫站点首次初始化要 30 秒: 超时后给出可操作提示, 避免用户以为卡死
+        clockHandler.removeCallbacks(slowTipRunnable);
+        clockHandler.postDelayed(slowTipRunnable, 15000);
         ThreadUtils.io(() -> {
             Result r = SpiderManager.homeContent(currentSite);
             android.util.Log.e("HomeActivity", "homeContent: error=" + r.hasError() + " msg=" + r.msg + " classes=" + r.classes.size() + " list=" + (r.list == null ? -1 : r.list.size()));
             ThreadUtils.main(() -> {
+                homeLoading = false;
+                clockHandler.removeCallbacks(slowTipRunnable);
                 if (r.hasError()) {
                     showStatus(getString(R.string.msg_load_failed) + ": " + r.msg);
                     return;

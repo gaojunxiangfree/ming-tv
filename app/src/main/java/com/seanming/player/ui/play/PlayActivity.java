@@ -104,9 +104,16 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     private TextView btnDefault;
     private TextView btnAudio;
     private TextView tvTopInfo;
+    /** 缓冲/加载中浮层: 卡顿缓冲时屏幕中央显示加载动画 + 当前网速 */
+    private View loadingView;
+    private TextView tvLoadingSpeed;
+    /** 屏幕中央的播放状态图标: 暂停时常显, 恢复播放时短暂显示 */
+    private ImageView ivPlayState;
     private DanmakuView danmakuView;
     /** 循环播放开关(持久化): 播完自动重播本集 */
     private boolean loopOn = "1".equals(PrefUtils.get(PrefUtils.K_LOOP, "0"));
+    /** 实际播放状态(由内核 onIsPlayingChanged 维护), 驱动播放/暂停按钮反显 */
+    private boolean playingState = false;
     /** 当前集片头/片尾跳过秒数(按 vod+flag+index 持久化) */
     private int introSkipSec = 0;
     private int outroSkipSec = 0;
@@ -124,7 +131,6 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     private android.widget.SeekBar seekBar;
     /** 是否正在拖动进度条(拖动中暂停刷新, 避免跳动) */
     private boolean seeking = false;
-    private boolean playWhenReady = true;
     /** 当前可切换的清晰度列表 */
     private List<PlayerKernel.Quality> qualities = new ArrayList<>();
     private List<PlayerKernel.SubtitleTrack> subtitles = new ArrayList<>();
@@ -161,6 +167,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             if (kernel != null && tvPosition != null) {
                 long cur = kernel.getPosition();
                 long dur = kernel.getDuration();
+                // 实时回传播放位置: 详情页小窗在后台据此预缓冲, 返回时无需重新等待
+                if (cur > 0) lastPlayPosition = cur;
                 // 片头跳过: 播放中且停留在片头区间则跳到片头结束
                 if (introSkipSec > 0 && !seeking && dur > 0 && cur < introSkipSec * 1000L) {
                     kernel.seekTo(introSkipSec * 1000L);
@@ -189,10 +197,26 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                     lastNetBytes = bytes;
                     lastNetTime = now;
                 }
+                // IJK 内核自带网速统计(不走 OkHttp); Exo 走 OkHttp 用上面的统计值
+                long displaySpeed = netSpeed;
+                if (kernel != null) {
+                    long s = kernel.getDownloadSpeed();
+                    if (s >= 0) displaySpeed = s;
+                }
                 String q = tvQuality != null ? tvQuality.getText().toString() : "";
                 String time = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
                         .format(new java.util.Date());
-                tvTopInfo.setText((q.isEmpty() ? "" : q + " | ") + formatSpeedBytes(netSpeed) + " | " + time);
+                tvTopInfo.setText((q.isEmpty() ? "" : q + " | ") + formatSpeedBytes(displaySpeed) + " | " + time);
+            }
+            // 加载浮层: 卡顿缓冲时同步刷新中央网速显示
+            if (loadingView != null && loadingView.getVisibility() == View.VISIBLE
+                    && tvLoadingSpeed != null) {
+                long ls = netSpeed;
+                if (kernel != null) {
+                    long s = kernel.getDownloadSpeed();
+                    if (s >= 0) ls = s;
+                }
+                tvLoadingSpeed.setText("网速 " + formatSpeedBytes(ls));
             }
             posHandler.postDelayed(this, 500);
         }
@@ -258,6 +282,9 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         btnDefault = findViewById(R.id.btnDefault);
         btnAudio = findViewById(R.id.btnAudio);
         tvTopInfo = findViewById(R.id.tvTopInfo);
+        loadingView = findViewById(R.id.loadingView);
+        tvLoadingSpeed = findViewById(R.id.tvLoadingSpeed);
+        ivPlayState = findViewById(R.id.ivPlayState);
         danmakuView = findViewById(R.id.danmakuView);
         tvQuality = findViewById(R.id.tvQuality);
         tvGesture = findViewById(R.id.tvGesture);
@@ -513,11 +540,20 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                         finish();
                     }
                 }
+                // 卡顿缓冲时屏幕中央显示加载动画 + 当前网速, 就绪/结束后隐藏
+                if (state == PlayerKernel.STATE_BUFFERING) {
+                    showLoading();
+                    // 缓冲时中央让位给加载浮层, 避免两个居中元素叠在一起
+                    hidePlayStateIcon();
+                } else {
+                    hideLoading();
+                }
                 updatePlayPauseLabel();
             }
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
+                playingState = isPlaying;
                 updatePlayPauseLabel();
                 // 播放/暂停统一按「5 秒无操作自动隐藏」处理
                 resetAutoHide();
@@ -716,6 +752,16 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         return String.format("%.1f MB/s", bytesPerSec / 1024.0 / 1024.0);
     }
 
+    /** 显示缓冲/加载中浮层(屏幕中央: 加载动画 + 当前网速) */
+    private void showLoading() {
+        if (loadingView != null) loadingView.setVisibility(View.VISIBLE);
+    }
+
+    /** 隐藏缓冲/加载中浮层 */
+    private void hideLoading() {
+        if (loadingView != null) loadingView.setVisibility(View.GONE);
+    }
+
     /** 「选集」按钮: 展开/收起选集平铺网格 */
     private void toggleEpisodePanel() {
         if (episodePanel == null) return;
@@ -775,13 +821,16 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         }
     }
 
-    /** 展开更多浮层: 焦点落到第一个功能按钮(倍速), 暂停自动隐藏计时 */
+    /** 展开更多浮层: 焦点落到第一个功能按钮, 暂停自动隐藏计时 */
     private void showMorePanel() {
         if (morePanel == null) return;
         morePanel.setVisibility(View.VISIBLE);
         hideHandler.removeCallbacks(hideRunnable);
         morePanel.post(() -> {
-            if (btnSpeed != null) btnSpeed.requestFocus();
+            // 倍速已移到第1行, 这里聚焦浮层内第一个可见按钮
+            View first = (btnQuality != null && btnQuality.getVisibility() == View.VISIBLE)
+                    ? btnQuality : btnSubtitle;
+            if (first != null) first.requestFocus();
         });
     }
 
@@ -1103,14 +1152,38 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
 
     private void togglePlayPause() {
         if (kernel == null) return;
-        if (kernel.isPlaying()) {
+        if (playingState || kernel.isPlaying()) {
             kernel.pause();
-            playWhenReady = false;
+            playingState = false;
         } else {
             kernel.play();
-            playWhenReady = true;
+            // 乐观更新为播放态(实际播放由内核回调确认, 缓冲中回调会纠正为 false)
+            playingState = true;
         }
         updatePlayPauseLabel();
+        showPlayStateIcon(playingState);
+    }
+
+    /** 屏幕中央显示播放状态图标: 暂停时常显(一眼看出当前是暂停), 恢复播放时短暂提示后淡出 */
+    private void showPlayStateIcon(boolean playing) {
+        if (ivPlayState == null) return;
+        ivPlayState.setImageResource(playing ? R.drawable.ic_state_play : R.drawable.ic_state_pause);
+        ivPlayState.animate().cancel();
+        ivPlayState.setAlpha(1f);
+        ivPlayState.setVisibility(View.VISIBLE);
+        if (playing) {
+            ivPlayState.animate().alpha(0f).setStartDelay(600).setDuration(300)
+                    .withEndAction(() -> {
+                        if (ivPlayState != null) ivPlayState.setVisibility(View.GONE);
+                    })
+                    .start();
+        }
+    }
+
+    private void hidePlayStateIcon() {
+        if (ivPlayState == null) return;
+        ivPlayState.animate().cancel();
+        ivPlayState.setVisibility(View.GONE);
     }
 
     /** 下一集 */
@@ -1204,8 +1277,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     }
 
     private void updatePlayPauseLabel() {
-        if (kernel == null || btnPlayPause == null) return;
-        boolean playing = kernel.isPlaying();
+        if (btnPlayPause == null) return;
+        boolean playing = playingState || (kernel != null && kernel.isPlaying());
         btnPlayPause.setText(playing ? "⏸ 暂停" : "▶ 播放");
     }
 
@@ -1469,9 +1542,18 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         return String.valueOf(s);
     }
 
+    /** 倍速按"当前这部片"记录, 而不是全局: 换一部剧回到 1.0x,
+     *  只在同一部剧切集时沿用(连续追剧不用每集重新调) */
+    private String speedPrefKey() {
+        String siteKey = site != null ? site.getKey() : "";
+        String vodId = (vod != null && vod.vod_id != null) ? vod.vod_id : "";
+        if (vodId.isEmpty()) return PrefUtils.K_SPEED;
+        return PrefUtils.K_SPEED + "_" + siteKey + "_" + vodId;
+    }
+
     private float loadSpeed() {
         try {
-            String s = PrefUtils.get(PrefUtils.K_SPEED, "1.0");
+            String s = PrefUtils.get(speedPrefKey(), "1.0");
             return Float.parseFloat(s);
         } catch (Throwable t) {
             return 1.0f;
@@ -1479,7 +1561,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     }
 
     private void saveSpeed(float speed) {
-        PrefUtils.put(PrefUtils.K_SPEED, String.valueOf(speed));
+        PrefUtils.put(speedPrefKey(), String.valueOf(speed));
     }
 
     /** 毫秒 -> mm:ss 或 h:mm:ss */
@@ -1527,22 +1609,26 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 if (!r.hasError() && r.url != null && !r.url.isEmpty()) {
                     url = r.url;
                     needParse = r.parse;
+                    Map<String, String> spiderHeaders = null;
                     if (r.header != null && !r.header.isEmpty()) {
                         try {
-                            headers = new Gson().fromJson(r.header, Map.class);
+                            spiderHeaders = new Gson().fromJson(r.header, Map.class);
                         } catch (Throwable ignored) {}
                     }
+                    // 浏览器 UA + 接口域名 Referer 打底, 爬虫返回的请求头优先
+                    headers = PlayUrlResolver.buildPlaybackHeaders(site, spiderHeaders);
                 }
             } else {
-                // 非 spider 站点, ep.url 即为直链; 网盘场景附带认证请求头
+                // 非 spider 站点, ep.url 即为直链; 补防盗链头(浏览器 UA + Referer), 网盘认证头优先
                 url = ep.url;
-                headers = directHeaders;
+                headers = PlayUrlResolver.buildPlaybackHeaders(site, directHeaders);
             }
             // 回退: spider 解析失败(如加密原生库加载失败)时, 若 ep.url 本身已是直链(mp4/m3u8等), 直接播放
             if (url == null || url.isEmpty()) {
                 if (isDirectUrl(ep.url)) {
                     android.util.Log.i("PlayActivity", "fallback to direct ep.url: " + ep.url);
                     url = ep.url;
+                    if (headers == null) headers = PlayUrlResolver.buildPlaybackHeaders(site, null);
                 }
             }
             android.util.Log.i("PlayActivity", "playCurrent final url=" + url + " needParse=" + needParse
@@ -1587,6 +1673,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 pendingHeaders = fHeaders;
                 pendingPos = fPos;
                 kernelFellBack = false;
+                playingState = false; // 新片源加载: 重置播放状态, 按钮先显示"播放"
+                hidePlayStateIcon();  // 切换集时清掉上一集残留的中央状态图标
                 kernel.setDataSource(fUrl, fHeaders, fPos);
             });
         });
@@ -1690,6 +1778,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
 
     private void saveHistory() {
         if (kernel == null) return;
+        // 无痕浏览: 不记录播放历史
+        if ("1".equals(PrefUtils.get(PrefUtils.K_INCOGNITO, "0"))) return;
         HistoryRecord r = new HistoryRecord();
         r.id = vod.siteKey + "|" + vod.vod_id;
         r.siteKey = vod.siteKey;

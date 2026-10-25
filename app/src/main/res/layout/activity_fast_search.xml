@@ -51,13 +51,14 @@
             android:layout_marginLeft="16dp"
             android:layout_marginRight="16dp"
             android:background="@drawable/bg_search_box"
-            android:padding="12dp"
             android:hint="@string/search_hint"
-            android:textColorHint="@color/sm_text_dim"
-            android:textSize="@dimen/sm_text_body"
-            android:textColor="@color/sm_text"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:padding="12dp"
             android:singleLine="true"
-            android:imeOptions="actionSearch" />
+            android:textColor="@color/sm_text"
+            android:textColorHint="@color/sm_text_dim"
+            android:textSize="@dimen/sm_text_body" />
 
         <TextView
             android:id="@+id/btnSearch"

@@ -51,6 +51,13 @@ public class ApiConfig {
     public static final String DEFAULT_API_URL = "http://www.xn--sss604efuw.cc/tv";
 
     /**
+     * iOS 版内置搜索源(assets://ios_config.json): 与 iOS 版 SourceRegistry 一致的 12 个苹果CMS 采集源,
+     * type=1 走 CspApi 全链路(首页/分类/详情/搜索), 与 iOS CmsClient 协议完全一致.
+     * 通过"接口源"多源列表切换, 与饭太硬等接口源并列, 不影响既有任何功能.
+     */
+    public static final String IOS_API_URL = "assets://ios_config.json";
+
+    /**
      * 实测可用的内置可切换接口源: 首次启动预置到多源列表, 设置页可点击切换 / 长按删除.
      * 饭太硬已实测可加载首页并正常播放(详情页小窗/全屏均可出画);
      * 饭太硬 / 肥猫为图片伪装接口, 见 normalizeConfig();
@@ -103,7 +110,8 @@ public class ApiConfig {
     private static String normalizeConfig(String body) {
         if (body == null) return "";
         String trimmed = body.trim();
-        if (stripComments(trimmed).startsWith("{")) return trimmed;
+        String stripped = stripComments(trimmed);
+        if (stripped.startsWith("{")) return stripped;
         java.util.regex.Matcher m = B64_PATTERN.matcher(body);
         String best = null;
         while (m.find()) {
@@ -113,13 +121,15 @@ public class ApiConfig {
             try {
                 byte[] dec = android.util.Base64.decode(best, android.util.Base64.DEFAULT);
                 String json = new String(dec, java.nio.charset.StandardCharsets.UTF_8).trim();
-                if (stripComments(json).startsWith("{")) {
+                String jsonStripped = stripComments(json);
+                if (jsonStripped.startsWith("{")) {
                     android.util.Log.i("ApiConfig", "unwrapped image+base64 config, b64len=" + best.length());
-                    return json;
+                    // 必须返回去注释后的内容: 部分配置里夹着 // 注释行, Gson 会直接解析失败
+                    return jsonStripped;
                 }
             } catch (Throwable ignored) {}
         }
-        return trimmed;
+        return stripped;
     }
 
     /** 全局 spider jar 地址(可为 ;md5; 格式), 供 type=3 站点共用 */
@@ -337,14 +347,7 @@ public class ApiConfig {
     public void loadBuiltIn(ThreadUtils.Callback<Boolean> callback) {
         ThreadUtils.call(() -> {
             try {
-                InputStream is = appCtx.getAssets().open("test_config.json");
-                StringBuilder sb = new StringBuilder();
-                InputStreamReader r = new InputStreamReader(is);
-                char[] buf = new char[4096];
-                int n;
-                while ((n = r.read(buf)) != -1) sb.append(buf, 0, n);
-                r.close();
-                parse(normalizeConfig(sb.toString()), "");
+                parse(normalizeConfig(readAsset("test_config.json")), "");
                 return true;
             } catch (Throwable t) {
                 throw new RuntimeException("load built-in failed: " + t.getMessage());
@@ -391,6 +394,12 @@ public class ApiConfig {
                 PrefUtils.putBool(PrefUtils.K_API_SOURCES_SEEDED, true);
                 persistSources();
             }
+            // iOS 版搜索源(assets://ios_config.json)并入多源列表, 与饭太硬等接口源并列切换
+            if (!PrefUtils.getBool(PrefUtils.K_IOS_SOURCE_SEEDED, false)) {
+                if (!apiSources.contains(IOS_API_URL)) apiSources.add(IOS_API_URL);
+                PrefUtils.putBool(PrefUtils.K_IOS_SOURCE_SEEDED, true);
+                persistSources();
+            }
             // 当前激活地址不在列表时并入, 保证列表里一定能看到"当前"
             String cur = apiUrl;
             if (cur != null && !cur.isEmpty() && !cur.startsWith("assets:")) {
@@ -434,16 +443,26 @@ public class ApiConfig {
         load(url, callback);
     }
 
-    /** 加载接口配置(异步) */
+    /**
+     * 加载接口配置(异步).
+     * 支持 assets:// 前缀加载内置资源(如 iOS 版搜索源 ios_config.json),
+     * 其余视为远程 URL 用 OkHttp 拉取.
+     */
     public void load(String url, ThreadUtils.Callback<Boolean> callback) {
+        final String target = url.trim();
         ThreadUtils.call(() -> {
-            String json = OkHttpUtil.get(url.trim());
-            parse(normalizeConfig(json), url.trim());
+            String json;
+            if (target.startsWith("assets://")) {
+                json = readAsset(target.substring("assets://".length()));
+            } else {
+                json = OkHttpUtil.get(target);
+            }
+            parse(normalizeConfig(json), target);
             return true;
         }, new ThreadUtils.Callback<Boolean>() {
             @Override
             public void onResult(Boolean ok) {
-                apiUrl = url.trim();
+                apiUrl = target;
                 loaded = true;
                 PrefUtils.put(PrefUtils.K_API_URL, apiUrl);
                 // 切换成功的源自动进入多源列表
@@ -456,6 +475,22 @@ public class ApiConfig {
                 callback.onError(t);
             }
         });
+    }
+
+    /** 读取 assets 下的接口配置文件(供 assets:// 内置源使用) */
+    private static String readAsset(String name) {
+        try {
+            InputStream is = appCtx.getAssets().open(name);
+            StringBuilder sb = new StringBuilder();
+            InputStreamReader r = new InputStreamReader(is);
+            char[] buf = new char[4096];
+            int n;
+            while ((n = r.read(buf)) != -1) sb.append(buf, 0, n);
+            r.close();
+            return sb.toString();
+        } catch (Throwable t) {
+            throw new RuntimeException("read asset config failed: " + name + " : " + t.getMessage());
+        }
     }
 
     /** 解析接口 JSON (TVBox 单接口格式: sites + lives + parses + headers); baseUrl 用于补全相对地址 */
@@ -566,12 +601,32 @@ public class ApiConfig {
             "賤片", "伯伯", "木偶", "爱看",
     };
 
-    /** 默认首页站点: 优先实测可用站, 再挑"秒播/速播/瞬播"直链站, 最后取第一个站点 */
+    /** 默认首页站点: 优先 CMS 直连站点(无需加载 jar/初始化, 首页秒开),
+     *  其次实测可用站, 再挑"秒播/速播/瞬播"直链站, 最后取第一个站点 */
     private String findDefaultSiteKey() {
+        // 1. CMS 站点(type 0/1): 纯 HTTP 接口, 没有 jar 下载与爬虫初始化开销.
+        //    实测部分 wex 网盘爬虫 init 要 30 秒, 优先选它会让首页首次加载极慢.
+        for (String prefer : PREFERRED_DEFAULT_SITES) {
+            for (Site s : sites) {
+                if (s.isSpider()) continue;
+                String name = s.getName();
+                if (name != null && name.contains(prefer)) {
+                    android.util.Log.i("ApiConfig", "findDefaultSiteKey -> CMS 优选站: " + s.getKey() + " / " + name);
+                    return s.getKey();
+                }
+            }
+        }
+        for (Site s : sites) {
+            if (!s.isSpider()) {
+                android.util.Log.i("ApiConfig", "findDefaultSiteKey -> CMS 站点: " + s.getKey() + " / " + s.getName());
+                return s.getKey();
+            }
+        }
+        // 2. 全是爬虫站点时: 先按实测可用站优选, 再挑秒播类
         for (String prefer : PREFERRED_DEFAULT_SITES) {
             for (Site s : sites) {
                 String name = s.getName();
-                if (name != null && name.contains(prefer)) {
+                if (name != null && name.contains(prefer) && !isKnownSlowSite(s)) {
                     android.util.Log.i("ApiConfig", "findDefaultSiteKey -> 优选站: " + s.getKey() + " / " + name);
                     return s.getKey();
                 }
@@ -579,13 +634,25 @@ public class ApiConfig {
         }
         for (Site s : sites) {
             String name = s.getName();
-            if (name != null && (name.contains("秒播") || name.contains("速播") || name.contains("瞬播"))) {
+            if (name != null && (name.contains("秒播") || name.contains("速播") || name.contains("瞬播"))
+                    && !isKnownSlowSite(s)) {
                 android.util.Log.i("ApiConfig", "findDefaultSiteKey -> 秒播站: " + s.getKey() + " / " + name);
+                return s.getKey();
+            }
+        }
+        for (Site s : sites) {
+            if (!isKnownSlowSite(s)) {
+                android.util.Log.i("ApiConfig", "findDefaultSiteKey -> 首个非慢站: " + s.getKey() + " / " + s.getName());
                 return s.getKey();
             }
         }
         android.util.Log.i("ApiConfig", "findDefaultSiteKey -> 无常驻可用站, 取第一个: " + sites.get(0).getKey());
         return sites.get(0).getKey();
+    }
+
+    /** 该站点是否已被实测标记为慢站(爬虫 init 超过 10 秒), 见 SpiderLoader.loadJar */
+    private static boolean isKnownSlowSite(Site s) {
+        return "1".equals(PrefUtils.get("slow_spider_" + s.getKey(), ""));
     }
 
     /**

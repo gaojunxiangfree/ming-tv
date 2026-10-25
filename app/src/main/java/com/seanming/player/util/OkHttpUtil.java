@@ -24,6 +24,10 @@ public class OkHttpUtil {
             .followRedirects(true)
             .followSslRedirects(true)
             .dns(new SafeDns())
+            // 播放与接口共用连接池: 解析接口已建立的 TLS 连接可被播放器直接复用,
+            // 省掉 CDN 握手(实测 0.4~2.5s), 明显加快起播
+            .connectionPool(new okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .retryOnConnectionFailure(true)
             // 统计下载字节数, 供播放页顶栏实时显示网速
             .addInterceptor(chain -> {
                 Response resp = chain.proceed(chain.request());
@@ -60,6 +64,25 @@ public class OkHttpUtil {
     public static final String UA = "okhttp/3.15";
 
     public static OkHttpClient client() { return CLIENT; }
+
+    /** 播放专用客户端: 与基础客户端共享连接池/线程池, 额外开启磁盘缓存.
+     *  很多 CDN 的 m3u8/ts 分片带 cache-control: max-age=大值(实测 30 天),
+     *  开启缓存后重播/续播可直接命中, 弱网或 CDN 单连接限速时尤其明显. */
+    private static volatile OkHttpClient MEDIA_CLIENT;
+
+    public static OkHttpClient mediaClient(android.content.Context ctx) {
+        if (MEDIA_CLIENT == null) {
+            synchronized (OkHttpUtil.class) {
+                if (MEDIA_CLIENT == null) {
+                    java.io.File dir = new java.io.File(ctx.getApplicationContext().getCacheDir(),
+                            "media_http");
+                    okhttp3.Cache cache = new okhttp3.Cache(dir, 256L * 1024 * 1024);
+                    MEDIA_CLIENT = CLIENT.newBuilder().cache(cache).build();
+                }
+            }
+        }
+        return MEDIA_CLIENT;
+    }
 
     /** 同步 GET, 返回字符串; 失败抛 IOException */
     public static String get(String url) throws IOException {

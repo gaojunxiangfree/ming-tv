@@ -180,8 +180,11 @@ public class SettingsActivity extends AppCompatActivity {
         for (final String url : sources) {
             final boolean isActive = url.equals(active);
             TextView tv = (TextView) LayoutInflater.from(this).inflate(R.layout.item_tab, apiSourcesContainer, false);
-            // 单行横排: 省去协议前缀压缩宽度, ★ 标记当前生效源
-            tv.setText((isActive ? "★ " : "") + url.replaceFirst("^https?://", ""));
+            // 单行横排: 省去协议前缀压缩宽度, ★ 标记当前生效源; 内置 assets 源显示友好名
+            String label = url.startsWith("assets://")
+                    ? (url.equals(ApiConfig.IOS_API_URL) ? "📦内置聚合源" : url)
+                    : url.replaceFirst("^https?://", "");
+            tv.setText((isActive ? "★ " : "") + label);
             tv.setSelected(isActive);
             addFocus(tv);
             // 点击切换生效
@@ -421,9 +424,41 @@ public class SettingsActivity extends AppCompatActivity {
         }
     }
 
-    /** 渲染数据设置: 清空搜索记录 / 播放历史 / 收藏, 均带确认弹窗 */
+    /** 渲染数据设置: 无痕浏览开关 + 清空搜索记录 / 播放历史 / 收藏, 均带确认弹窗 */
     private void renderDataSection() {
         dataContainer.removeAllViews();
+
+        // ---- 无痕浏览开关 ----
+        TextView label = new TextView(this);
+        label.setText("无痕浏览 (开启后不记录搜索/播放等任何操作记录)");
+        ScreenUtil.setTextSize(label, R.dimen.sm_text_label);
+        label.setTextColor(getColor(R.color.sm_text));
+        label.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        label.setPadding(0, 8, 0, 4);
+        dataContainer.addView(label);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        dataContainer.addView(row);
+        boolean incognito = "1".equals(PrefUtils.get(PrefUtils.K_INCOGNITO, "0"));
+        final String[][] toggles = {{"0", "关闭"}, {"1", "开启"}};
+        for (String[] p : toggles) {
+            TextView tv = (TextView) LayoutInflater.from(this)
+                    .inflate(R.layout.item_tab, row, false);
+            boolean sel = incognito == "1".equals(p[0]);
+            tv.setText(p[1] + (sel ? " (当前)" : ""));
+            tv.setSelected(sel);
+            addFocus(tv);
+            tv.setOnClickListener(v -> {
+                PrefUtils.put(PrefUtils.K_INCOGNITO, p[0]);
+                renderDataSection();
+                Toast.makeText(this, "1".equals(p[0]) ? "无痕浏览已开启" : "无痕浏览已关闭",
+                        Toast.LENGTH_SHORT).show();
+            });
+            row.addView(tv);
+        }
+
+        // ---- 数据清理按钮 ----
         addDataButton("清空搜索记录", () -> {
             PrefUtils.put(PrefUtils.K_SEARCH_HISTORY, "");
         });

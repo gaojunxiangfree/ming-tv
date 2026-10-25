@@ -114,6 +114,12 @@ public interface PlayerKernel {
     /** 是否在播放中 */
     boolean isPlaying();
 
+    /**
+     * 当前下载网速(bytes/s), 用于加载浮层的网速显示.
+     * 内核自身可统计(IJK getTcpSpeed)时返回实际值; 无法统计(Exo 走 OkHttp 由外部统计)返回 -1.
+     */
+    long getDownloadSpeed();
+
     /** 获取可用清晰度列表(单码率源为空或仅一项) */
     List<Quality> getQualities();
 

@@ -115,6 +115,16 @@ public class FastSearchActivity extends AppCompatActivity {
         adapter.setOnItemClickListener(vod -> openDetail(vod));
 
         findViewById(R.id.btnSearch).setOnClickListener(v -> startSearch(currentKeyword()));
+        // 点输入框主动调起系统输入法(手机可打中文); 无输入法的盒子会自动忽略
+        etKeyword.setOnClickListener(v -> {
+            etKeyword.requestFocus();
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(etKeyword,
+                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
         etKeyword.setOnEditorActionListener((v, actionId, e) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH
                     || (e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
@@ -371,10 +381,12 @@ public class FastSearchActivity extends AppCompatActivity {
 
     /**
      * 是否参与快速搜索: 仅影视类站点.
+     * 搜索链路统一走 SpiderManager: jar 爬虫(type=3) 走 SpiderJar, JSON 采集(type=1, 苹果CMS 等,
+     * 含 iOS 版内置搜索源) 走 CspApi, 均已在 SpiderManager 内按 isSpider() 自动分发, 因此两类都纳入.
      * 过滤推荐站(Douban)、个人网盘(需登录)、直播/听书/儿歌/教育/戏曲/体育/配置中心等.
      */
     private static boolean isSearchableVodSite(Site s) {
-        if (s.getType() != 3) return false;
+        if (s.getType() != 3 && s.getType() != 1) return false;
         if (s.getSearchable() != 1) return false;
         String api = s.getApi();
         if (api == null || api.isEmpty()) return false;
@@ -393,8 +405,9 @@ public class FastSearchActivity extends AppCompatActivity {
         return true;
     }
 
-    /** 保存搜索历史(与搜索页共用 PrefUtils.K_SEARCH_HISTORY, 去重最新在前) */
+    /** 保存搜索历史(与搜索页共用 PrefUtils.K_SEARCH_HISTORY, 去重最新在前; 无痕浏览时不记录) */
     private void saveKeyword(String key) {
+        if ("1".equals(PrefUtils.get(PrefUtils.K_INCOGNITO, "0"))) return;
         List<String> list = new ArrayList<>();
         try {
             String json = PrefUtils.get(PrefUtils.K_SEARCH_HISTORY, "");

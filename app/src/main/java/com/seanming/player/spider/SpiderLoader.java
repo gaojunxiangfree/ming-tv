@@ -173,7 +173,17 @@ public class SpiderLoader {
         }
 
         ReflectSpider spider = new ReflectSpider(loader, obj);
+        // 注意: 不能对 init 加超时放行. 实测 wex 站点 init 内部要建对象/拉配置,
+        // 超时被打断后 init 返回 null, 后续 categoryContent 会直接 NPE.
+        // 慢源只能在站点选择上规避(见 ApiConfig.findDefaultSiteKey 优选 CMS 站点).
+        long t0 = System.currentTimeMillis();
         spider.init(ctx, site.getExt());
+        long cost = System.currentTimeMillis() - t0;
+        // 记住实测很慢的站点(如 wex 网盘爬虫 init 要 30s), 下次默认首页站点自动绕开
+        if (cost > 10_000) {
+            android.util.Log.w("SpiderLoader", "slow spider init: " + site.getKey() + " " + cost + "ms");
+            com.seanming.player.util.PrefUtils.put("slow_spider_" + site.getKey(), "1");
+        }
         return spider;
     }
 

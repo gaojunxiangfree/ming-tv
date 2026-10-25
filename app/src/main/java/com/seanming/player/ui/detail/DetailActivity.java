@@ -28,6 +28,7 @@ import com.seanming.player.spider.SpiderManager;
 import com.seanming.player.ui.adapter.EpisodeAdapter;
 import com.seanming.player.ui.search.FastSearchActivity;
 import com.seanming.player.ui.play.ExoKernel;
+import com.seanming.player.ui.play.IjkKernel;
 import com.seanming.player.ui.play.PlayActivity;
 import com.seanming.player.ui.play.PlayerKernel;
 import com.seanming.player.ui.play.PlayUrlResolver;
@@ -76,13 +77,64 @@ public class DetailActivity extends AppCompatActivity {
     private long previewPausePos;
     /** 全屏播放期间预览是否曾播放(用于返回后自动续播) */
     private boolean previewStarted;
-    /** 当前是否处于"全屏播放中"(从预览点入), 返回后恢复小窗 */
-    private boolean inFullscreen; 
+    /** 离开页面(进全屏/切后台)时小窗是否正在播放, 返回后据此续播 */
+    private boolean previewWasPlaying;
+    /** 小窗是否已从 Exo 回退到 IJK(只回退一次, 避免死循环) */
+    private boolean previewFellBack;
+    /** 全屏播放期间定时把小窗定位到全屏播放位置, 提前缓冲分片 */
+    private final android.os.Handler previewSyncHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable previewSyncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!previewWasPlaying || previewKernel == null) return;
+            long target = PlayActivity.lastPlayPosition;
+            if (target > 0 && Math.abs(target - previewKernel.getPosition()) > 3000) {
+                previewKernel.seekTo(target);
+            }
+            previewSyncHandler.postDelayed(this, 6000);
+        }
+    };
+
+    /**
+     * 手机竖屏时把小窗改成占满屏宽的 16:9 卡片, 信息区移到下方.
+     * 不用 layout-port 限定符 / configuration 判断: 部分机型与模拟器下
+     * 这些值会和真实窗口方向不一致(实测 1080x1920 的窗口被报成横屏),
+     * 这里直接按布局完成后的实际宽高判断, 最可靠.
+     */
+    private void adaptLayoutForPortrait() {
+        View root = findViewById(android.R.id.content);
+        root.post(() -> {
+            int w = root.getWidth();
+            int h = root.getHeight();
+            android.util.Log.i("DetailActivity", "adapt layout w=" + w + " h=" + h);
+            if (w <= 0 || h <= 0 || w >= h) return; // 横屏/大屏保持原样
+            android.widget.LinearLayout card = findViewById(R.id.detailCard);
+            View wrap = findViewById(R.id.posterWrap);
+            View info = findViewById(R.id.infoPanel);
+            if (card == null || wrap == null || info == null) return;
+            card.setOrientation(android.widget.LinearLayout.VERTICAL);
+            float d = getResources().getDisplayMetrics().density;
+            android.widget.LinearLayout.LayoutParams lp =
+                    (android.widget.LinearLayout.LayoutParams) wrap.getLayoutParams();
+            lp.width = android.widget.LinearLayout.LayoutParams.MATCH_PARENT;
+            lp.height = Math.round(w * 9f / 16f);
+            wrap.setLayoutParams(lp);
+            android.widget.LinearLayout.LayoutParams ip =
+                    (android.widget.LinearLayout.LayoutParams) info.getLayoutParams();
+            ip.width = android.widget.LinearLayout.LayoutParams.MATCH_PARENT;
+            ip.weight = 0;
+            ip.leftMargin = 0;
+            ip.topMargin = Math.round(12 * d);
+            info.setLayoutParams(ip);
+        });
+    }
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_detail);
+        adaptLayoutForPortrait();
         ScreenUtil.applyTvTextSizes(findViewById(android.R.id.content));
 
         vod = (Vod) getIntent().getSerializableExtra("vod");
@@ -124,6 +176,16 @@ public class DetailActivity extends AppCompatActivity {
 
         // 简介小窗预览: 点击放大全屏播放, 返回后回到小窗续播
         previewFrame.setOnClickListener(v -> openFullscreenFromPreview());
+        // 遥控器焦点: 播放键按上直接回到小窗, 小窗按下/右回到播放键, 保证小窗一定能被选中
+        View btnPlayView = findViewById(R.id.btnPlay);
+        previewFrame.setNextFocusDownId(R.id.btnPlay);
+        previewFrame.setNextFocusRightId(R.id.btnPlay);
+        if (btnPlayView != null) {
+            // 触摸模式(手机点进来)下也要能被遥控器选中, 否则方向键会跳回"返回"
+            btnPlayView.setFocusableInTouchMode(true);
+            btnPlayView.setNextFocusUpId(R.id.previewFrame);
+            btnPlayView.setNextFocusLeftId(R.id.previewFrame);
+        }
         // 小窗聚焦时给外层容器置 selected, 驱动 bg_preview_frame 红框(视频 surface 会盖住内层背景)
         previewFrame.setOnFocusChangeListener((v, hasFocus) -> {
             View wrap = findViewById(R.id.posterWrap);
@@ -148,27 +210,45 @@ public class DetailActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        // 离开详情页(如进入全屏播放): 暂停小窗并记录位置
+        // 离开详情页(如进入全屏播放): 记录小窗播放状态并暂停
         if (previewKernel != null && previewStarted) {
+            previewWasPlaying = previewKernel.isPlaying();
             previewPausePos = previewKernel.getPosition();
             previewKernel.pause();
         }
+        // 全屏播放期间持续把小窗定位到全屏最新位置(保持暂停),
+        // 让 Exo 提前缓冲该位置的分片; 返回时直接 play 即可, 无需再等 seek 缓冲
+        if (previewWasPlaying) previewSyncHandler.post(previewSyncRunnable);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // 从全屏返回: 小窗自动续播(优先从全屏结束位置, 否则用小窗暂停时位置)
-        if (inFullscreen && previewKernel != null) {
-            inFullscreen = false;
-            long resume = (PlayActivity.lastPlayPosition > 0) ? PlayActivity.lastPlayPosition : previewPausePos;
-            if (resume > 0) previewKernel.seekTo(resume);
+        previewSyncHandler.removeCallbacks(previewSyncRunnable);
+        // 返回详情页(从全屏/后台): 小窗自动续播。优先接着全屏结束位置, 否则用小窗暂停时位置
+        if (previewWasPlaying && previewKernel != null) {
+            boolean wasPlaying = previewWasPlaying;
+            previewWasPlaying = false;
+            long target = (PlayActivity.lastPlayPosition > 0)
+                    ? PlayActivity.lastPlayPosition : previewPausePos;
+            // 全屏位置只用一次, 避免后续切后台误跳到旧位置
+            PlayActivity.lastPlayPosition = 0;
+            // seek 会触发重新缓冲导致卡顿: 目标位置与当前接近(<3s)时直接续播, 更流畅
+            if (target > 0) {
+                long cur = previewKernel.getPosition();
+                if (Math.abs(target - cur) > 3000) {
+                    previewKernel.seekTo(target);
+                }
+            }
             if (previewStarted) previewKernel.play();
+            android.util.Log.i("DetailActivity", "preview resume: wasPlaying=" + wasPlaying
+                    + " target=" + target + " cur=" + previewKernel.getPosition());
         }
     }
 
     @Override
     protected void onDestroy() {
+        previewSyncHandler.removeCallbacks(previewSyncRunnable);
         if (previewKernel != null) {
             previewKernel.release();
             previewKernel = null;
@@ -184,9 +264,10 @@ public class DetailActivity extends AppCompatActivity {
         }
         int idx = previewIndex();
         if (previewKernel != null && previewStarted) {
+            // 先记录播放状态再进全屏: 返回时据此自动续播小窗
+            previewWasPlaying = previewKernel.isPlaying();
             previewPausePos = previewKernel.getPosition();
         }
-        inFullscreen = true;
         PlayActivity.lastPlayPosition = 0; // 重置, 返回时以实际全屏结束位置为准
         play(idx);
     }
@@ -223,21 +304,42 @@ public class DetailActivity extends AppCompatActivity {
                     previewKernel.release();
                     previewKernel = null;
                 }
+                previewFellBack = false;
                 previewKernel = new ExoKernel();
                 previewKernel.init(DetailActivity.this, previewFrame);
-                previewKernel.setListener(new PlayerKernel.Listener() {
-                    @Override public void onStateChanged(int state) {}
-                    @Override public void onIsPlayingChanged(boolean p) {
-                        if (p) previewStarted = true;
-                    }
-                    @Override public void onError(String message) {}
-                    @Override public void onQualitiesChanged(List<PlayerKernel.Quality> q) {}
-                    @Override public void onVideoSizeChanged(int w, int h) {}
-                });
+                attachPreviewListener();
                 previewKernel.setDataSource(fUrl, fHeaders, 0);
                 previewKernel.play();
                 tvPreviewHint.setVisibility(View.GONE);
             });
+        });
+    }
+
+    /** 小窗播放器监听: 硬解失败时回退 IJK 软解重试一次, 避免部分设备小窗一直黑屏 */
+    private void attachPreviewListener() {
+        if (previewKernel == null) return;
+        previewKernel.setListener(new PlayerKernel.Listener() {
+            @Override public void onStateChanged(int state) {}
+            @Override public void onIsPlayingChanged(boolean p) {
+                if (p) previewStarted = true;
+            }
+            @Override public void onError(String message) {
+                if (previewFellBack || previewUrl == null || previewFrame == null) return;
+                previewFellBack = true;
+                long pos = previewKernel != null ? previewKernel.getPosition() : 0;
+                if (previewKernel != null) {
+                    previewKernel.release();
+                    previewKernel = null;
+                }
+                android.util.Log.i("DetailActivity", "preview 回退 IJK 软解: " + message);
+                previewKernel = new IjkKernel(false);
+                previewKernel.init(DetailActivity.this, previewFrame);
+                attachPreviewListener();
+                previewKernel.setDataSource(previewUrl, previewHeaders, pos);
+                previewKernel.play();
+            }
+            @Override public void onQualitiesChanged(List<PlayerKernel.Quality> q) {}
+            @Override public void onVideoSizeChanged(int w, int h) {}
         });
     }
 
@@ -250,6 +352,7 @@ public class DetailActivity extends AppCompatActivity {
         previewStarted = false;
         previewPausePos = 0;
         previewUrl = null;
+        previewFellBack = false;
         // 默认小窗自动播放(无文字); 解析失败时由 startPreview 自行提示
         tvPreviewHint.setVisibility(View.GONE);
         if (!currentEpisodes.isEmpty()) startPreview(0);
@@ -383,11 +486,10 @@ public class DetailActivity extends AppCompatActivity {
             currentFlag = resumeFlag;
             currentEpisodes = vod.playFlags.get(resumeFlag);
         } else {
-            for (Map.Entry<String, List<Vod.Episode>> entry : vod.playFlags.entrySet()) {
-                currentFlag = entry.getKey();
-                currentEpisodes = entry.getValue();
-                break;
-            }
+            // 默认线路优选"直链可播"(m3u8/mp4 等)的线路: 对齐 iOS 版 StreamResolver,
+            // 绕开苹果CMS 防红跳转页(如 share/xxx 返回 HTML), 保证 iOS 源首次进入即可直接播放
+            currentFlag = pickDefaultFlag();
+            currentEpisodes = vod.playFlags.get(currentFlag);
         }
         // 倒序: 反转选集顺序, 续播/预览下标同步映射到反转后的列表
         if (episodesReversed && currentEpisodes != null && currentEpisodes.size() > 1) {
@@ -548,6 +650,34 @@ public class DetailActivity extends AppCompatActivity {
         }
         hsv.addView(row);
         return hsv;
+    }
+
+    /** 默认线路优选"直链可播"(m3u8/mp4 等)的线路, 回退第一条 */
+    private String pickDefaultFlag() {
+        for (Map.Entry<String, List<Vod.Episode>> e : vod.playFlags.entrySet()) {
+            List<Vod.Episode> eps = e.getValue();
+            if (eps == null || eps.isEmpty()) continue;
+            if (isDirectUrl(eps.get(0).url)) return e.getKey();
+        }
+        return vod.playFlags.keySet().iterator().next();
+    }
+
+    /** 判断是否为可直接播放的直链(去 query 后扩展名匹配, 对齐 iOS 版 StreamResolver.directExts) */
+    private static boolean isDirectUrl(String url) {
+        if (url == null) return false;
+        String s = url.trim().toLowerCase();
+        if (!s.startsWith("http://") && !s.startsWith("https://")) return false;
+        String path = s.split("\\?", 2)[0];
+        int dot = path.lastIndexOf('.');
+        if (dot < 0) return false;
+        switch (path.substring(dot + 1)) {
+            case "m3u8": case "mp4": case "ts": case "flv":
+            case "mkv": case "avi": case "mov": case "webm":
+            case "mp3": case "m4a":
+                return true;
+            default:
+                return false;
+        }
     }
 
     private void play(int index) {

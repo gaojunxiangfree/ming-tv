@@ -109,6 +109,8 @@ dependencies {
 
     // 图片加载
     implementation 'com.github.bumptech.glide:glide:4.16.0'
+    // 海报改走 OkHttp: 复用全局连接池 + HTTP/2, 比 Glide 默认的 HttpUrlConnection 更快
+    implementation 'com.github.bumptech.glide:okhttp3-integration:4.16.0'
 
     // 二维码生成(推送页展示局域网地址)
     implementation 'com.google.zxing:core:3.5.3'

@@ -42,12 +42,12 @@ public class SplashActivity extends AppCompatActivity {
         LinearLayout poemBox = findViewById(R.id.poemBox);
         boolean poemOn = !"0".equals(PrefUtils.get(PrefUtils.K_SPLASH_POEM_ON, "1"));
 
-        // 情话关闭: 隐藏情话区域, 仅保留爱心/标题/署名
+        // 情话关闭: 跳过开屏展示, 直接进入应用(不做开屏停留)
         if (!poemOn) {
-            poemBox.setVisibility(View.GONE);
-        } else {
-            applyPoem(poemBox);
+            new Handler(Looper.getMainLooper()).postDelayed(this::goHome, 300);
+            return;
         }
+        applyPoem(poemBox);
 
         // 背景图: 设置了 URL 则加载; 有照片时用半透明黑遮罩代替渐变光晕, 保证文字可读
         String bg = PrefUtils.get(PrefUtils.K_SPLASH_BG, "");
@@ -62,18 +62,11 @@ public class SplashActivity extends AppCompatActivity {
         }
 
         // 逐行淡入
-        if (poemOn) {
-            fadeIn(R.id.tvHeart, 200, 800);
-            fadeIn(R.id.tvSplashTitle, 700, 1000);
-            poemBox.setAlpha(0f);
-            poemBox.animate().alpha(1f).setStartDelay(1500).setDuration(1500);
-            fadeIn(R.id.tvSplashSub, 4200, 1000);
-        } else {
-            // 无情话时加快进入
-            fadeIn(R.id.tvHeart, 100, 600);
-            fadeIn(R.id.tvSplashTitle, 400, 800);
-            fadeIn(R.id.tvSplashSub, 800, 800);
-        }
+        fadeIn(R.id.tvHeart, 200, 800);
+        fadeIn(R.id.tvSplashTitle, 700, 1000);
+        poemBox.setAlpha(0f);
+        poemBox.animate().alpha(1f).setStartDelay(1500).setDuration(1500);
+        fadeIn(R.id.tvSplashSub, 4200, 1000);
 
         // 打开 App 时播报一句问候
         speakGreeting();

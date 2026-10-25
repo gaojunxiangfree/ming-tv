@@ -28,6 +28,8 @@ public class PrefUtils {
     public static final String K_API_SOURCES = "api_sources";
     /** 内置接口源是否已一次性并入列表(并入后用户长按删除不再复活) */
     public static final String K_API_SOURCES_SEEDED = "api_sources_seeded";
+    /** iOS 版内置搜索源(assets://ios_config.json)是否已并入多源列表 */
+    public static final String K_IOS_SOURCE_SEEDED = "ios_source_seeded";
     /** 独立直播源列表(JSON 数组), 与接口源分开配置; 列表内全部生效 */
     public static final String K_LIVE_SOURCES = "live_sources";
     /** 内置直播源是否已一次性并入列表 */
@@ -48,6 +50,8 @@ public class PrefUtils {
     public static final String K_SEARCH_HISTORY = "search_history";
     /** 指定搜索源(JSON 数组字符串, 站点 key); 为空表示全部可搜索站点 */
     public static final String K_SEARCH_SITES = "search_sites";
+    /** 无痕浏览: "1"开 / "0"关(默认), 开启后不记录搜索/播放等任何操作记录 */
+    public static final String K_INCOGNITO = "incognito";
 
     // ---- 弹幕样式 ----
     public static final String K_DANMU_ON = "danmaku_on";

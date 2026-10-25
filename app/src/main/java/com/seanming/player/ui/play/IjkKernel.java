@@ -23,6 +23,8 @@ public class IjkKernel implements PlayerKernel {
 
     private IjkMediaPlayer player;
     private SurfaceView surfaceView;
+    /** 承载 SurfaceView 的等比容器: 按视频真实宽高比缩放, 避免拉伸变形 */
+    private androidx.media3.ui.AspectRatioFrameLayout ratioFrame;
     private Listener listener;
     private boolean prepared = false;
     private boolean playWhenReady = true;
@@ -42,13 +44,21 @@ public class IjkKernel implements PlayerKernel {
 
     @Override
     public void init(Context ctx, ViewGroup container) {
+        // 用 AspectRatioFrameLayout 包住 SurfaceView: 裸 SurfaceView 是 MATCH_PARENT,
+        // 会把视频按容器比例拉伸(全屏时明显变形变糊). 这里保持原始宽高比, 多余区域留黑边.
+        ratioFrame = new androidx.media3.ui.AspectRatioFrameLayout(ctx);
+        ratioFrame.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        ratioFrame.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
         // 创建 SurfaceView 并加入容器
         surfaceView = new SurfaceView(ctx);
         surfaceView.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        ratioFrame.addView(surfaceView);
         container.removeAllViews();
-        container.addView(surfaceView);
+        container.addView(ratioFrame);
         surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
             public void surfaceCreated(SurfaceHolder holder) {
@@ -87,6 +97,13 @@ public class IjkKernel implements PlayerKernel {
         });
         player.setOnBufferingUpdateListener((mp, percent) -> {
             // 缓冲更新, 不映射状态 (IJK 的缓冲信息不够稳定)
+        });
+        // 视频尺寸变化: 同步给等比容器, 保证画面按原始比例显示(不变形)
+        player.setOnVideoSizeChangedListener((mp, width, height, sarNum, sarDen) -> {
+            if (ratioFrame != null) {
+                ratioFrame.setAspectRatio(height > 0 ? (float) width / height : 0f);
+            }
+            if (listener != null) listener.onVideoSizeChanged(width, height);
         });
         player.setOnInfoListener((mp, what, extra) -> {
             if (listener == null) return false;
@@ -143,6 +160,10 @@ public class IjkKernel implements PlayerKernel {
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "http-detect-range-support", 0);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "enable-accurate-seek", 0);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 1);
+        // 起播加速: ffmpeg 默认探测最多 5MB/5秒才出首帧, HLS 分片源会明显拖慢打开速度.
+        // 降到 1MB / 1 秒, 对 HLS 的 ts 分片足够判断流信息.
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", 1024 * 1024);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", 1000000);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-buffer-size", 15 * 1024 * 1024);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles", 0);
         // SDL_FCC_RV32 = 842225234
@@ -303,6 +324,14 @@ public class IjkKernel implements PlayerKernel {
             try { return player.isPlaying(); } catch (Throwable ignored) {}
         }
         return false;
+    }
+
+    @Override
+    public long getDownloadSpeed() {
+        if (player != null && prepared) {
+            try { return player.getTcpSpeed(); } catch (Throwable ignored) {}
+        }
+        return -1;
     }
 
     @Override

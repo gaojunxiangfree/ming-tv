@@ -11,6 +11,7 @@ import com.seanming.player.spider.SpiderManager;
 import com.seanming.player.util.OkHttpUtil;
 
 import java.net.URLEncoder;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -32,6 +33,34 @@ public final class PlayUrlResolver {
     }
 
     private PlayUrlResolver() {}
+
+    /**
+     * 播放请求默认 UA: 对齐 iOS 版 CmsClient.defaultUA(完整 iPhone Safari UA).
+     * 实测部分苹果CMS资源站的 CDN 对非浏览器 UA 会限速(安卓之前几十 KB/s, iOS 手机流畅).
+     */
+    public static final String PLAYBACK_UA =
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                    + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+
+    /**
+     * 构造播放防盗链请求头(对齐 iOS 版 PlayUrlResolver.defaultHeaders):
+     * 浏览器 UA + Referer(取自接口域名), 再并入额外请求头(爬虫返回头/网盘认证头优先).
+     */
+    public static Map<String, String> buildPlaybackHeaders(Site site, Map<String, String> extra) {
+        Map<String, String> h = new HashMap<>();
+        h.put("User-Agent", PLAYBACK_UA);
+        if (site != null && site.getApi() != null && !site.getApi().isEmpty()) {
+            try {
+                java.net.URL u = new java.net.URL(site.getApi());
+                String host = u.getHost();
+                if (host != null && !host.isEmpty()) {
+                    h.put("Referer", u.getProtocol() + "://" + host + "/");
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (extra != null) h.putAll(extra);
+        return h;
+    }
 
     /**
      * 解析真实播放地址.
@@ -61,13 +90,17 @@ public final class PlayUrlResolver {
             } catch (Throwable t) {
                 android.util.Log.w("PlayUrlResolver", "playerContent fail: " + t.getMessage());
             }
+            // 浏览器 UA + 接口域名 Referer 打底, 爬虫返回的请求头优先
+            headers = buildPlaybackHeaders(site, headers);
         } else {
             url = epUrl;
-            headers = directHeaders;
+            // 非爬虫(苹果CMS 等直链源): 补防盗链请求头(浏览器 UA + Referer), 网盘认证头优先
+            headers = buildPlaybackHeaders(site, directHeaders);
         }
         // 回退: 爬虫解析失败(如加密原生库加载失败)时, 若 epUrl 本身已是直链则直接使用
         if ((url == null || url.isEmpty()) && isDirectUrl(epUrl)) {
             url = epUrl;
+            if (headers == null) headers = buildPlaybackHeaders(site, null);
         }
         // 爬虫要求二次解析(parse=1): 经接口配置中的 parses 链路解析为可播放地址
         if (needParse == 1 && url != null) {

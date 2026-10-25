@@ -16,6 +16,7 @@ import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
@@ -63,10 +64,16 @@ public class ExoKernel implements PlayerKernel {
         // 创建 ExoPlayer, 使用 OkHttp DataSource 支持自定义 headers 和 UA,
         // 使用 DefaultTrackSelector 支持多码率清晰度切换
         trackSelector = new DefaultTrackSelector(ctx);
-        dataSourceFactory = new OkHttpDataSource.Factory(OkHttpUtil.client())
+        dataSourceFactory = new OkHttpDataSource.Factory(OkHttpUtil.mediaClient(ctx))
                 .setUserAgent(OkHttpUtil.UA);
+        // 缓冲策略: 起播只需 1 秒内容(打开更快), 卡顿恢复只需 2 秒;
+        // 缓冲上限放宽到 90 秒, 弱网/CDN 单连接限速时提前多下载, 减少播放中卡顿.
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(20000, 90000, 1000, 2000)
+                .build();
         player = new ExoPlayer.Builder(ctx)
                 .setTrackSelector(trackSelector)
+                .setLoadControl(loadControl)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(ctx)
                         .setDataSourceFactory(new AdFilterDataSource.Factory(dataSourceFactory)))
                 .build();
@@ -217,6 +224,12 @@ public class ExoKernel implements PlayerKernel {
     public boolean isPlaying() {
         return player != null && player.getPlayWhenReady()
                 && player.getPlaybackState() == Player.STATE_READY;
+    }
+
+    @Override
+    public long getDownloadSpeed() {
+        // Exo 经 OkHttpUtil 下载, 由 PlayActivity 基于 OkHttp 统计, 这里返回 -1
+        return -1;
     }
 
     @Override

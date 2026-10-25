@@ -18,6 +18,53 @@
         android:clickable="false"
         android:visibility="gone" />
 
+    <!-- 缓冲/加载中浮层(屏幕中央): 加载动画 + 当前网速; 仅在卡顿缓冲时显示, 不拦截触摸 -->
+    <LinearLayout
+        android:id="@+id/loadingView"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_centerInParent="true"
+        android:background="@drawable/bg_card"
+        android:clickable="false"
+        android:focusable="false"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="22dp"
+        android:visibility="gone">
+
+        <ProgressBar
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:indeterminateTint="@color/sm_primary" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="加载中…"
+            android:textColor="@color/sm_text"
+            android:textSize="@dimen/sm_text_body" />
+
+        <TextView
+            android:id="@+id/tvLoadingSpeed"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/sm_primary"
+            android:textSize="@dimen/sm_text_small" />
+    </LinearLayout>
+
+    <!-- 播放状态图标(屏幕中央): 暂停时常显暂停图标, 恢复播放时短暂显示播放图标 -->
+    <ImageView
+        android:id="@+id/ivPlayState"
+        android:layout_width="96dp"
+        android:layout_height="96dp"
+        android:layout_centerInParent="true"
+        android:background="@drawable/bg_play_state"
+        android:contentDescription="播放状态"
+        android:padding="26dp"
+        android:visibility="gone" />
+
     <!-- 返回 -->
     <TextView
         android:id="@+id/btnBack"
@@ -62,8 +109,8 @@
         android:textColor="@color/sm_text_dim" />
 
     <!-- 底部控制条: 两行, 均外包 HorizontalScrollView 防水平溢出(电视/投影仪/手机宽屏差异).
-         第1行 主操作: 快进跳转/上一集/播放暂停/下一集/刷新/重播/循环;
-         第2行 功能: 倍速/清晰度/字幕/弹幕/P2P/选集/内核/解码/渲染/片头/片尾/默认/音轨. -->
+         第1行 主操作: 倍速/快进跳转/上一集/播放暂停/下一集/刷新/重播/循环/更多;
+         第2行 功能(「更多」浮层): 清晰度/字幕/弹幕/P2P/选集/内核/解码/渲染/片头/片尾/默认/音轨. -->
     <LinearLayout
         android:id="@+id/controlBar"
         android:layout_width="match_parent"
@@ -84,6 +131,22 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
+
+                <!-- 倍速: 高频操作, 放在第1行最前面, 窄屏也不用横滑 -->
+                <TextView
+                    android:id="@+id/btnSpeed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginRight="14dp"
+                    android:background="@drawable/bg_button_selector"
+                    android:paddingLeft="18dp"
+                    android:paddingTop="10dp"
+                    android:paddingRight="18dp"
+                    android:paddingBottom="10dp"
+                    android:focusable="true"
+                    android:text="倍速 1.0x"
+                    android:textSize="@dimen/sm_text_body"
+                    android:textColor="@color/sm_primary" />
 
                 <TextView
                     android:id="@+id/btnSeek"
@@ -246,7 +309,7 @@
         android:textColor="@color/sm_primary"
         android:textStyle="bold" />
 
-    <!-- 更多功能浮层: 收纳原第2行功能按钮(倍速/清晰度/字幕/弹幕/P2P/选集/内核/解码/渲染/片头/片尾/默认/音轨).
+    <!-- 更多功能浮层: 收纳原第2行功能按钮(清晰度/字幕/弹幕/P2P/选集/内核/解码/渲染/片头/片尾/默认/音轨).
          半透明浮层覆盖在控制栏上方, 点击「更多」展开, 返回键/再点「更多」收起. -->
     <LinearLayout
         android:id="@+id/morePanel"
@@ -273,21 +336,6 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/btnSpeed"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginRight="14dp"
-                    android:background="@drawable/bg_button_selector"
-                    android:paddingLeft="18dp"
-                    android:paddingTop="10dp"
-                    android:paddingRight="18dp"
-                    android:paddingBottom="10dp"
-                    android:focusable="true"
-                    android:text="倍速 1.0x"
-                    android:textSize="@dimen/sm_text_body"
-                    android:textColor="@color/sm_primary" />
 
                 <TextView
                     android:id="@+id/btnQuality"

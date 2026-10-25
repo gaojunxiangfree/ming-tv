@@ -56,6 +56,7 @@
             android:orientation="vertical">
 
             <LinearLayout
+                android:id="@+id/detailCard"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
@@ -73,7 +74,9 @@
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
                         android:clickable="true"
-                        android:focusable="true" />
+                        android:focusable="true"
+                        android:focusableInTouchMode="true"
+                        android:foreground="@drawable/bg_preview_focus" />
 
                     <!-- 右下角全屏提示徽标(始终作为可播放小窗的回显) -->
                     <TextView
@@ -107,6 +110,7 @@
                 </FrameLayout>
 
                 <LinearLayout
+                    android:id="@+id/infoPanel"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"

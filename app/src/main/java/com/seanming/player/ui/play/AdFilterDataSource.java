@@ -51,14 +51,16 @@ public class AdFilterDataSource implements DataSource {
                 off += n;
             }
             byte[] fb = filterM3u8(raw, off);
+            // 上游数据已读完: 无论是否过滤都用自己的缓冲返回.
+            // (旧实现无广告时再次 open 上游, 会让每个 m3u8 下载两遍, 起播白白多等一次往返)
+            filtered = fb;
+            pos = 0;
+            filtering = true;
             if (fb != raw) {
-                filtered = fb;
-                pos = 0;
-                filtering = true;
                 android.util.Log.i("AdFilterDataSource",
                         "m3u8 去广告: " + url + " 原始=" + off + "B 过滤后=" + fb.length + "B");
-                return fb.length;
             }
+            return fb.length;
         }
         filtering = false;
         return upstream.open(dataSpec);

@@ -21,17 +21,57 @@ import java.util.List;
  */
 public class CspApi {
 
+    /** 首页并行请求用的小线程池: 分类与海报列表互不依赖, 并行可省一个往返 */
+    private static final java.util.concurrent.ExecutorService PARALLEL =
+            java.util.concurrent.Executors.newFixedThreadPool(2);
+
+    /** 接口响应短缓存(60 秒): 反复进出首页/分类时直接用上次 JSON, 免掉重复网络请求 */
+    private static final long CACHE_TTL_MS = 60_000L;
+    private static final int CACHE_MAX = 24;
+    private static final java.util.Map<String, Object[]> CACHE =
+            new java.util.LinkedHashMap<String, Object[]>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, Object[]> e) {
+                    return size() > CACHE_MAX;
+                }
+            };
+
     private static String query(String url) {
         try { return OkHttpUtil.get(url); } catch (Exception e) { return null; }
+    }
+
+    /** 带短缓存的查询: 命中时直接返回上次响应, 省掉一次网络往返 */
+    private static String queryCached(String url) {
+        long now = System.currentTimeMillis();
+        synchronized (CACHE) {
+            Object[] hit = CACHE.get(url);
+            if (hit != null && now - (Long) hit[1] < CACHE_TTL_MS) {
+                android.util.Log.i("CspApi", "cache hit: " + url);
+                return (String) hit[0];
+            }
+        }
+        String json = query(url);
+        if (json != null) {
+            synchronized (CACHE) {
+                CACHE.put(url, new Object[]{json, now});
+            }
+        }
+        return json;
     }
 
     /** 首页: class + vod list(带海报) */
     public static Result homeContent(Site site) {
         String base = site.getApi() + (site.getApi().endsWith("/") ? "" : "/");
         Result r = new Result();
+        // 海报列表请求先在后台发起, 与下面的分类请求并行
+        java.util.concurrent.Future<String> fList =
+                PARALLEL.submit(() -> queryCached(base + "?ac=videolist&pg=1"));
         // 1. ac=list 获取分类列表(class)
-        String json = query(base + "?ac=list");
-        if (json == null) return Result.error("network error");
+        String json = queryCached(base + "?ac=list");
+        if (json == null) {
+            fList.cancel(true);
+            return Result.error("network error");
+        }
         try {
             JsonObject root = JsonParser.parseString(json).getAsJsonObject();
             JsonArray clsArr = root.has("class") ? root.getAsJsonArray("class") : new JsonArray();
@@ -52,10 +92,14 @@ public class CspApi {
             r.pagecount = root.has("pagecount") ? root.get("pagecount").getAsInt() : 1;
             r.total = root.has("total") ? root.get("total").getAsInt() : r.list.size();
         } catch (Exception e) {
+            fList.cancel(true);
             return Result.error("parse: " + e.getMessage());
         }
-        // 2. ac=videolist 获取带 vod_pic 的最近更新列表, 替换掉无海报的兜底列表
-        String json2 = query(base + "?ac=videolist&pg=1");
+        // 2. 取并行请求的带海报列表, 替换掉无海报的兜底列表
+        String json2 = null;
+        try {
+            json2 = fList.get(25, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception ignored) {}
         if (json2 != null) {
             try {
                 JsonObject root2 = JsonParser.parseString(json2).getAsJsonObject();
@@ -86,7 +130,7 @@ public class CspApi {
         sb.append("?ac=videolist");
         if (tid != null && !tid.isEmpty()) sb.append("&t=").append(tid);
         sb.append("&pg=").append(pg);
-        String json = query(sb.toString());
+        String json = queryCached(sb.toString());
         if (json == null) return Result.error("network error");
         Result r = new Result();
         try {
@@ -113,7 +157,7 @@ public class CspApi {
         if (!site.getApi().endsWith("/")) sb.append("/");
         sb.append("?ac=detail");
         sb.append("&ids=").append(ids.get(0));
-        String json = query(sb.toString());
+        String json = queryCached(sb.toString());
         if (json == null) return Result.error("network error");
         Result r = new Result();
         try {
