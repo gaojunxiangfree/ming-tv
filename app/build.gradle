@@ -7,6 +7,7 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.3  2026-11-29  手机首页 3 列海报、简介去 HTML、详情页竖屏「播放」首屏可见
 //  1.2.2  2026-11-29  修复内置采集源网络异常(浏览器 UA + 源地址更新)、小窗重复播放、切内核续播
 //  1.2.1  2026-11-01  修复 TVBox 源失效(内置源迁移+失败自动回退)、小窗重复播放、切换内核重头播放
 //  1.2.0  2026-10-25
@@ -21,8 +22,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10202
-def appVersionName = '1.2.2'
+def appVersionCode = 10203
+def appVersionName = '1.2.3'
 def apkBaseName = 'ming-tv'
 
 android {

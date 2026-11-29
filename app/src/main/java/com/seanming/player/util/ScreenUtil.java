@@ -101,7 +101,10 @@ public final class ScreenUtil {
     public static int posterColumns(Context ctx) {
         switch (deviceTier(ctx)) {
             case TIER_PHONE:
-                return calcGridColumns(ctx, 110, 2, 4);
+                // 手机 3 列: 4 列时封面只有 ~110dp, 片名/备注几乎全被截断.
+                // 上限也压到 3: 部分机型(横屏窗口/折叠屏) widthPixels 会报成 1900+,
+                // 只靠 targetDp 会算出 4-5 列, 又回到拥挤状态.
+                return calcGridColumns(ctx, 132, 2, 3);
             case TIER_TABLET:
                 return calcGridColumns(ctx, 150, 3, 6);
             default:

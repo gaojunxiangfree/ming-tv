@@ -146,6 +146,7 @@
 
                     <!-- 影视仓式操作区: 播放 + 快速搜索/倒序/加入收藏/内容简介 -->
                     <HorizontalScrollView
+                        android:id="@+id/actionRow"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="16dp"

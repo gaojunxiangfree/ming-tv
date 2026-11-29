@@ -104,38 +104,61 @@ public class DetailActivity extends AppCompatActivity {
         }
     };
 
+    /** 竖屏适配是否已应用: 布局每次变化都会回调, 避免重复设置 */
+    private boolean portraitApplied;
+
     /**
      * 手机竖屏时把小窗改成占满屏宽的 16:9 卡片, 信息区移到下方.
      * 不用 layout-port 限定符 / configuration 判断: 部分机型与模拟器下
      * 这些值会和真实窗口方向不一致(实测 1080x1920 的窗口被报成横屏),
      * 这里直接按布局完成后的实际宽高判断, 最可靠.
+     *
+     * 注意: 不能只在 onCreate 后 post 一次 —— Activity 重建/旋转过程中
+     * 第一次布局可能是旧的横屏尺寸(实测 1920x1080), 只测一次会永远按横屏处理,
+     * 竖屏页面就渲染成空白. 改为监听布局变化, 等真实竖屏尺寸出现后再应用.
      */
     private void adaptLayoutForPortrait() {
         View root = findViewById(android.R.id.content);
-        root.post(() -> {
-            int w = root.getWidth();
-            int h = root.getHeight();
-            android.util.Log.i("DetailActivity", "adapt layout w=" + w + " h=" + h);
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int w = r - l;
+            int h = b - t;
             if (w <= 0 || h <= 0 || w >= h) return; // 横屏/大屏保持原样
-            android.widget.LinearLayout card = findViewById(R.id.detailCard);
-            View wrap = findViewById(R.id.posterWrap);
-            View info = findViewById(R.id.infoPanel);
-            if (card == null || wrap == null || info == null) return;
-            card.setOrientation(android.widget.LinearLayout.VERTICAL);
-            float d = getResources().getDisplayMetrics().density;
-            android.widget.LinearLayout.LayoutParams lp =
-                    (android.widget.LinearLayout.LayoutParams) wrap.getLayoutParams();
-            lp.width = android.widget.LinearLayout.LayoutParams.MATCH_PARENT;
-            lp.height = Math.round(w * 9f / 16f);
-            wrap.setLayoutParams(lp);
-            android.widget.LinearLayout.LayoutParams ip =
-                    (android.widget.LinearLayout.LayoutParams) info.getLayoutParams();
-            ip.width = android.widget.LinearLayout.LayoutParams.MATCH_PARENT;
-            ip.weight = 0;
-            ip.leftMargin = 0;
-            ip.topMargin = Math.round(12 * d);
-            info.setLayoutParams(ip);
+            if (portraitApplied) return;
+            android.util.Log.i("DetailActivity", "adapt layout w=" + w + " h=" + h);
+            applyPortraitLayout(w);
         });
+    }
+
+    private void applyPortraitLayout(int w) {
+        android.widget.LinearLayout card = findViewById(R.id.detailCard);
+        View wrap = findViewById(R.id.posterWrap);
+        View info = findViewById(R.id.infoPanel);
+        if (card == null || wrap == null || info == null) return;
+        portraitApplied = true;
+        card.setOrientation(android.widget.LinearLayout.VERTICAL);
+        float d = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout.LayoutParams lp =
+                (android.widget.LinearLayout.LayoutParams) wrap.getLayoutParams();
+        lp.width = android.widget.LinearLayout.LayoutParams.MATCH_PARENT;
+        lp.height = Math.round(w * 9f / 16f);
+        wrap.setLayoutParams(lp);
+        android.widget.LinearLayout.LayoutParams ip =
+                (android.widget.LinearLayout.LayoutParams) info.getLayoutParams();
+        ip.width = android.widget.LinearLayout.LayoutParams.MATCH_PARENT;
+        ip.weight = 0;
+        ip.leftMargin = 0;
+        ip.topMargin = Math.round(12 * d);
+        info.setLayoutParams(ip);
+        // 竖屏: 把简介挪到操作按钮下方, 保证「播放」在首屏可见
+        // (原来简介在按钮上方, 长简介会把按钮挤到屏幕最底部甚至被裁掉)
+        View action = findViewById(R.id.actionRow);
+        if (action != null && tvContent != null && info instanceof android.widget.LinearLayout) {
+            android.widget.LinearLayout panel = (android.widget.LinearLayout) info;
+            if (panel.indexOfChild(tvContent) < panel.indexOfChild(action)) {
+                panel.removeView(tvContent);
+                panel.addView(tvContent, panel.indexOfChild(action) + 1);
+            }
+        }
     }
 
     @Override
@@ -411,9 +434,31 @@ public class DetailActivity extends AppCompatActivity {
         if (vod.vod_area != null && !vod.vod_area.isEmpty()) meta.append(vod.vod_area).append("  ");
         if (vod.vod_director != null && !vod.vod_director.isEmpty()) meta.append("导演: ").append(vod.vod_director);
         tvMeta.setText(meta.toString());
-        tvContent.setText(vod.vod_content == null ? "" : vod.vod_content.trim());
+        tvContent.setText(plainText(vod.vod_content));
         if (ivPoster != null) ImageUtil.loadPoster(ivPoster, vod.vod_pic);
         refreshFavorite();
+    }
+
+    /**
+     * 简介清洗: 采集接口常返回带 <p>/<br>/&nbsp; 的 HTML,
+     * 直接 setText 会把源码显示出来(用户看到 "&lt;p&gt;&amp;nbsp;…"), 这里去掉标签并解码实体.
+     */
+    private static String plainText(String html) {
+        if (html == null) return "";
+        String t = html.replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("(?i)</p>", "\n")
+                .replaceAll("(?i)<p[^>]*>", "");
+        try {
+            t = android.os.Build.VERSION.SDK_INT >= 24
+                    ? android.text.Html.fromHtml(t, android.text.Html.FROM_HTML_MODE_LEGACY).toString()
+                    : android.text.Html.fromHtml(t).toString();
+        } catch (Throwable ignored) {}
+        // &nbsp; 解码后是不换行空格(U+00A0), 统一成普通空格; 再压掉多余空行
+        t = t.replace('\u00A0', ' ')
+                .replaceAll("[ \\t]+", " ")
+                .replaceAll("\\n\\s*\\n+", "\n")
+                .trim();
+        return t;
     }
 
     private void loadDetail() {
