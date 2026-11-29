@@ -51,6 +51,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     /** 供详情页小窗预览使用: 全屏播放结束时的最后位置(ms).
      *  用户在全屏里快进/续播后返回, 详情页小窗由此位置续播. */
     public static long lastPlayPosition = 0;
+    /** 全屏最后播放的集下标; -1 表示未知. 返回详情页时小窗据此切到同一集. */
+    public static int lastPlayIndex = -1;
 
     private FrameLayout playerContainer;
     private PlayerKernel kernel;
@@ -170,7 +172,10 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 long cur = kernel.getPosition();
                 long dur = kernel.getDuration();
                 // 实时回传播放位置: 详情页小窗在后台据此预缓冲, 返回时无需重新等待
-                if (cur > 0) lastPlayPosition = cur;
+                if (cur > 0) {
+                    lastPlayPosition = cur;
+                    lastPlayIndex = index;
+                }
                 // 片头跳过: 播放中且停留在片头区间则跳到片头结束
                 if (introSkipSec > 0 && !seeking && dur > 0 && cur < introSkipSec * 1000L) {
                     kernel.seekTo(introSkipSec * 1000L);

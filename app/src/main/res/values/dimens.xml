@@ -8,6 +8,13 @@
     <dimen name="sm_text_title">18sp</dimen>
     <dimen name="sm_text_body">14sp</dimen>
     <dimen name="sm_text_small">12sp</dimen>
+    <!-- 功能入口行字号: 9 个入口要挤在一行, 比正文再小一档; TV 档不参与 applyTvTextSizes 放大 -->
+    <dimen name="sm_text_bar">13sp</dimen>
+    <!-- 首页横排分组的卡片宽度 -->
+    <dimen name="sm_row_card_w">118dp</dimen>
+    <!-- 选集按钮尺寸(纯数字小方块, 芒果TV 风格) -->
+    <dimen name="sm_ep_w">56dp</dimen>
+    <dimen name="sm_ep_h">40dp</dimen>
     <!-- 设置页分组标签 -->
     <dimen name="sm_text_label">16sp</dimen>
     <!-- 空态/提示文案 -->
@@ -26,6 +33,8 @@
     <dimen name="sm_poster_span">8dp</dimen>
     <dimen name="sm_focus_scale">1.05</dimen>
     <dimen name="sm_focus_border">2dp</dimen>
-    <dimen name="sm_card_radius">8dp</dimen>
+    <dimen name="sm_card_radius">12dp</dimen>
+    <!-- 首页顶部轮播高度 -->
+    <dimen name="sm_hero_h">170dp</dimen>
     <dimen name="sm_safe_edge">16dp</dimen>
 </resources>

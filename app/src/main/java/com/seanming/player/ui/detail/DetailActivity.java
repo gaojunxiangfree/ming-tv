@@ -66,6 +66,12 @@ public class DetailActivity extends AppCompatActivity {
     private boolean contentExpanded = false;
     /** 是否从历史记录进入, 用于加载完剧集后自动续播 */
     private boolean resumeFromHistory;
+    /** 当前选中的集下标(相对 currentEpisodes): 「播放」/小窗全屏/返回后再播都以它为准 */
+    private int currentEpisodeIndex;
+    /** 小窗当前已加载的集下标; -1 表示还没有成功加载 */
+    private volatile int previewEpisodeIndex = -1;
+    /** 选集适配器, 用于同步选中高亮 */
+    private EpisodeAdapter episodeAdapter;
 
     // ---- 小窗预览 ----
     private android.widget.FrameLayout previewFrame;
@@ -190,7 +196,8 @@ public class DetailActivity extends AppCompatActivity {
         tvPreviewHint = findViewById(R.id.tvPreviewHint);
 
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
-        findViewById(R.id.btnPlay).setOnClickListener(v -> play(0));
+        // 播放当前选中的集(默认第 1 集), 而不是永远从第 1 集开始
+        findViewById(R.id.btnPlay).setOnClickListener(v -> play(previewIndex()));
         btnFavorite.setOnClickListener(v -> toggleFavorite());
         // 影视仓 4 胶囊按钮: 快速搜索 / 倒序 / 加入收藏 / 内容简介
         findViewById(R.id.btnQuickSearch).setOnClickListener(v -> quickSearch());
@@ -263,6 +270,21 @@ public class DetailActivity extends AppCompatActivity {
         foreground = true;
         openingFullscreen = false;
         previewSyncHandler.removeCallbacks(previewSyncRunnable);
+        // 全屏里可能切到了别的集: 小窗要跟着切, 否则返回后小窗还在播旧集,
+        // 再点「播放」会从小窗位置续上错误的集
+        int playedIndex = PlayActivity.lastPlayIndex;
+        long playedPos = PlayActivity.lastPlayPosition;
+        PlayActivity.lastPlayIndex = -1;
+        if (playedIndex >= 0 && playedIndex != previewEpisodeIndex && !currentEpisodes.isEmpty()) {
+            PlayActivity.lastPlayPosition = 0;
+            currentEpisodeIndex = Math.min(playedIndex, currentEpisodes.size() - 1);
+            if (episodeAdapter != null) episodeAdapter.setSelected(currentEpisodeIndex);
+            previewWasPlaying = false;
+            previewPendingPlay = false;
+            previewPausePos = playedPos;
+            startPreview(currentEpisodeIndex, Math.max(0, playedPos));
+            return;
+        }
         // 返回详情页(从全屏/后台): 小窗自动续播。优先接着全屏结束位置, 否则用小窗暂停时位置
         if ((previewWasPlaying || previewPendingPlay) && previewKernel != null) {
             boolean wasPlaying = previewWasPlaying;
@@ -305,12 +327,24 @@ public class DetailActivity extends AppCompatActivity {
         play(previewIndex());              // 暂停小窗/记录进度/防连点都在 play() 内统一处理
     }
 
-    private int previewIndex() { return 0; }
+    /** 当前选中集下标: 越界时夹到有效范围 */
+    private int previewIndex() {
+        if (currentEpisodes == null || currentEpisodes.isEmpty()) return 0;
+        if (currentEpisodeIndex < 0) return 0;
+        if (currentEpisodeIndex >= currentEpisodes.size()) return currentEpisodes.size() - 1;
+        return currentEpisodeIndex;
+    }
 
-    /** 在小窗中播放指定集(自动取第一集, 由播放解析完成回调) */
+    /** 在小窗中播放指定集(默认当前选中集, 由播放解析完成回调) */
     private void startPreview(final int index) {
+        startPreview(index, 0);
+    }
+
+    /** 在小窗中播放指定集, 并从 startPos 开始 */
+    private void startPreview(final int index, final long startPos) {
         if (previewFrame == null || currentEpisodes.isEmpty()) return;
-        final Vod.Episode ep = currentEpisodes.get(Math.max(0, index));
+        final int safeIndex = Math.max(0, Math.min(index, currentEpisodes.size() - 1));
+        final Vod.Episode ep = currentEpisodes.get(safeIndex);
         final String flag = currentFlag;
         // 代次: 切线路/选集会再次调用本方法, 旧请求晚回来时直接丢弃,
         // 否则会再建一个小窗播放器, 与新播放器同时出声
@@ -335,6 +369,7 @@ public class DetailActivity extends AppCompatActivity {
             final Map<String, String> fHeaders = r.headers;
             previewUrl = fUrl;
             previewHeaders = fHeaders;
+            previewEpisodeIndex = safeIndex;
             ThreadUtils.main(() -> {
                 if (gen != previewGen) return;
                 if (previewFrame == null || isFinishing()) return;
@@ -349,7 +384,7 @@ public class DetailActivity extends AppCompatActivity {
                 previewKernel = new ExoKernel();
                 previewKernel.init(DetailActivity.this, previewFrame);
                 attachPreviewListener();
-                previewKernel.setDataSource(fUrl, fHeaders, 0);
+                previewKernel.setDataSource(fUrl, fHeaders, startPos);
                 // 只在页面前台起播: 解析是异步的, 期间可能已经点开全屏,
                 // 这时起播会和全屏抢声道(表现为两路声音重叠)
                 if (foreground) {
@@ -414,10 +449,11 @@ public class DetailActivity extends AppCompatActivity {
         previewWasPlaying = false;
         previewPendingPlay = false;
         previewUrl = null;
+        previewEpisodeIndex = -1;
         previewFellBack = false;
         // 默认小窗自动播放(无文字); 解析失败时由 startPreview 自行提示
         tvPreviewHint.setVisibility(View.GONE);
-        if (!currentEpisodes.isEmpty()) startPreview(0);
+        if (!currentEpisodes.isEmpty()) startPreview(previewIndex());
     }
 
     private Site findSite(String key) {
@@ -583,8 +619,9 @@ public class DetailActivity extends AppCompatActivity {
         }
         buildFlagTabs();
         buildEpisodeGrid(currentEpisodes);
-        // 小窗预览: 自动播放第一集(或历史续播集)
-        startPreview(resumeFromHistory ? resumeIndex : 0);
+        // 小窗预览: 播放当前选中的集(历史进入时为上次观看的集)
+        currentEpisodeIndex = resumeFromHistory ? resumeIndex : 0;
+        startPreview(currentEpisodeIndex);
         // 从历史记录进入时, 自动续播到上次的集
         if (resumeFromHistory && resumeFlag != null) {
             play(resumeIndex);
@@ -633,6 +670,11 @@ public class DetailActivity extends AppCompatActivity {
                     currentEpisodes = new ArrayList<>(currentEpisodes);
                     java.util.Collections.reverse(currentEpisodes);
                 }
+                // 新线路集数可能更少: 当前集夹到有效范围
+                if (currentEpisodes != null && !currentEpisodes.isEmpty()
+                        && currentEpisodeIndex >= currentEpisodes.size()) {
+                    currentEpisodeIndex = currentEpisodes.size() - 1;
+                }
                 // 更新选中状态
                 for (int i = 0; i < row.getChildCount(); i++) {
                     View child = row.getChildAt(i);
@@ -674,7 +716,13 @@ public class DetailActivity extends AppCompatActivity {
         rv.setNextFocusUpId(R.id.btnPlay);
         EpisodeAdapter adapter = new EpisodeAdapter();
         rv.setAdapter(adapter);
-        adapter.submit(episodes, -1);
+        episodeAdapter = adapter;
+        // 高亮当前集(切线路/倒序/返回详情页后都能看出正在看哪一集)
+        int sel = -1;
+        if (episodes != null && !episodes.isEmpty()) {
+            sel = Math.max(0, Math.min(currentEpisodeIndex, episodes.size() - 1));
+        }
+        adapter.submit(episodes, sel);
         adapter.setOnClick((index, ep) -> play(index));
         episodeGrid = rv;
         // 收纳: 超过 30 集时先按 1-30 / 31-60 ... 分页, 点页码再展开该页
@@ -769,6 +817,10 @@ public class DetailActivity extends AppCompatActivity {
             Toast.makeText(this, "暂无播放源", Toast.LENGTH_SHORT).show();
             return;
         }
+        // 记住当前集: 返回详情页后「播放」/小窗全屏都从这一集继续, 不再跳回第 1 集
+        index = Math.max(0, Math.min(index, currentEpisodes.size() - 1));
+        currentEpisodeIndex = index;
+        if (episodeAdapter != null) episodeAdapter.setSelected(index);
         // 幂等: 防止连点(遥控器/触摸)重复打开全屏页, 造成两个播放器同时出声
         if (openingFullscreen) return;
         openingFullscreen = true;
@@ -788,10 +840,13 @@ public class DetailActivity extends AppCompatActivity {
         i.putExtra("siteKey", site.getKey());
         i.putExtra("flag", currentFlag);
         i.putExtra("index", index);
-        // 从小窗预览进入全屏时, 带上小窗已播位置, 全屏从此续播
-        if (previewPausePos > 0) {
+        // 从小窗预览进入全屏时, 带上小窗已播位置; 换集时不能带(位置是另一集的)
+        if (previewPausePos > 0 && index == previewEpisodeIndex) {
             i.putExtra("startPos", previewPausePos);
         }
+        // 全屏可能还没开始播放就返回: 先记下本次选的集, 返回详情页时小窗据此切集
+        PlayActivity.lastPlayIndex = index;
+        PlayActivity.lastPlayPosition = 0;
         startActivity(i);
     }
 
@@ -831,11 +886,15 @@ public class DetailActivity extends AppCompatActivity {
         episodesReversed = !episodesReversed;
         btnReverse.setText(episodesReversed ? "正序" : "倒序");
         if (currentEpisodes != null && currentEpisodes.size() > 1) {
+            int n = currentEpisodes.size();
+            int old = previewIndex();   // 反转前的当前位置
             currentEpisodes = new ArrayList<>(currentEpisodes);
             java.util.Collections.reverse(currentEpisodes);
+            // 倒序只改展示顺序, 当前集要映射到反转后的位置
+            currentEpisodeIndex = n - 1 - old;
         }
         buildEpisodeGrid(currentEpisodes);
-        // 选集顺序变化, 小窗从头(倒序后为最后一集)预览
+        // 选集顺序变化, 小窗跟随当前集
         refreshPreview();
     }
 

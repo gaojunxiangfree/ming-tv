@@ -78,21 +78,40 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         final int global = rangeStart + position;
         if (global < 0 || global >= items.size()) return;
         Vod.Episode ep = items.get(global);
-        h.tv.setText(ep.name);
+        // 芒果TV 风格: 只显示两位数字(第01集 → 01), 预告/花絮等非数字名称原样显示
+        h.tv.setText(episodeLabel(ep.name));
         h.tv.setSelected(global == selected);
         // 动态文字大小: 选集文字随全局缩放
         TextScaleUtil.apply(h.tv, 26);
         h.itemView.setOnClickListener(v -> {
             if (listener != null) listener.onClick(global, ep);
         });
-        // 焦点变化时缩放动画
-        h.itemView.setOnFocusChangeListener((view, hasFocus) -> {
+        // 焦点缩放动画作用在整格(外层), 避免把方块本身裁掉
+        h.tv.setOnFocusChangeListener((view, hasFocus) -> {
             if (hasFocus) {
-                view.animate().scaleX(1.05f).scaleY(1.05f).setDuration(120).start();
+                h.itemView.animate().scaleX(1.05f).scaleY(1.05f).setDuration(120).start();
             } else {
-                view.animate().scaleX(1.0f).scaleY(1.0f).setDuration(120).start();
+                h.itemView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(120).start();
             }
         });
+    }
+
+    private static final java.util.regex.Pattern EP_NUM =
+            java.util.regex.Pattern.compile("^\\s*第?\\s*(\\d+)\\s*集?\\s*$");
+
+    /** "第01集"/"1"/"第 3 集" → "01"/"01"/"03"; 无编号的名称(预告/花絮)原样返回 */
+    private static String episodeLabel(String name) {
+        if (name == null) return "";
+        String s = name.trim();
+        java.util.regex.Matcher m = EP_NUM.matcher(s);
+        if (m.matches()) {
+            try {
+                return String.format(java.util.Locale.US, "%02d", Integer.parseInt(m.group(1)));
+            } catch (NumberFormatException ignored) {
+                // 数字过大时原样显示
+            }
+        }
+        return s;
     }
 
     @Override

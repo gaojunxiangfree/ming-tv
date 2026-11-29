@@ -21,21 +21,22 @@
             android:scaleType="fitCenter"
             android:background="@color/sm_surface_light" />
 
-        <!-- 左上角标签(如"豆瓣热播") -->
+        <!-- 右下角角标(如"更新至第21集"), 不再遮挡封面主体 -->
         <TextView
             android:id="@+id/tvTag"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="top|start"
+            android:layout_gravity="bottom|end"
             android:layout_margin="6dp"
             android:background="@drawable/bg_badge"
-            android:paddingLeft="8dp"
-            android:paddingTop="3dp"
-            android:paddingRight="8dp"
-            android:paddingBottom="3dp"
+            android:paddingLeft="7dp"
+            android:paddingTop="2dp"
+            android:paddingRight="7dp"
+            android:paddingBottom="2dp"
             android:ellipsize="end"
+            android:maxWidth="120dp"
             android:singleLine="true"
-            android:textSize="@dimen/sm_text_small"
+            android:textSize="10sp"
             android:textColor="@color/sm_text"
             android:visibility="gone" />
 
@@ -62,12 +63,12 @@
         android:id="@+id/tvName"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingLeft="8dp"
-        android:paddingTop="6dp"
-        android:paddingRight="8dp"
+        android:paddingLeft="10dp"
+        android:paddingTop="7dp"
+        android:paddingRight="10dp"
         android:paddingBottom="2dp"
         android:ellipsize="end"
-        android:singleLine="true"
+        android:maxLines="2"
         android:textSize="@dimen/sm_text_body"
         android:textColor="@color/sm_text" />
 
@@ -75,9 +76,9 @@
         android:id="@+id/tvYear"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingLeft="8dp"
-        android:paddingRight="8dp"
-        android:paddingBottom="8dp"
+        android:paddingLeft="10dp"
+        android:paddingRight="10dp"
+        android:paddingBottom="9dp"
         android:ellipsize="end"
         android:singleLine="true"
         android:textSize="@dimen/sm_text_small"
