@@ -46,8 +46,27 @@ public class UpdateManager {
     private static final String GITEE_REPO = "ming-tv";
     private static final String API_LATEST =
             "https://gitee.com/api/v5/repos/" + GITEE_OWNER + "/" + GITEE_REPO + "/releases/latest";
+    private static final String WEB_LATEST =
+            "https://gitee.com/" + GITEE_OWNER + "/" + GITEE_REPO + "/releases/latest";
     private static final String TAG_PAGE =
             "https://gitee.com/" + GITEE_OWNER + "/" + GITEE_REPO + "/releases/tag/";
+
+    /**
+     * 版本检查客户端: 不跟随重定向。
+     * 码云匿名 API 会返回 403 (Rate Limit Exceeded), 改为请求网页版 releases/latest,
+     * 靠 302 的 Location 拿最新 tag, 无需令牌也不会被限流。
+     */
+    private static final OkHttpClient CHK_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .dns(new SafeDns())
+            .build();
+
+    /** 从 Location / HTML 里提取 /releases/tag/<tag> */
+    private static final java.util.regex.Pattern TAG_IN_PATH =
+            java.util.regex.Pattern.compile("/releases/tag/([^/?#\"'\\s]+)");
 
     /** 下载 APK 用独立客户端: 包体较大, 放宽超时; 其余复用全局 SafeDns */
     private static final OkHttpClient DL_CLIENT = new OkHttpClient.Builder()
@@ -101,14 +120,64 @@ public class UpdateManager {
     public static void check(final CheckCallback cb) {
         ThreadUtils.io(() -> {
             try {
-                String json = OkHttpUtil.get(API_LATEST);
-                final ReleaseInfo info = parse(json);
-                MAIN.post(() -> cb.onResult(info));
+                ReleaseInfo info;
+                try {
+                    info = checkByWeb();
+                } catch (Throwable webErr) {
+                    // 网页版结构变动时回退官方 API(匿名接口可能被限流, 仅作兜底)
+                    Log.w(TAG, "网页检查失败, 回退 API: " + webErr);
+                    String json = OkHttpUtil.get(API_LATEST);
+                    info = parse(json);
+                }
+                final ReleaseInfo r = info;
+                MAIN.post(() -> cb.onResult(r));
             } catch (Throwable t) {
                 Log.w(TAG, "检查更新失败: " + t);
                 MAIN.post(() -> cb.onError(t));
             }
         });
+    }
+
+    /**
+     * 通过发行版网页拿最新 tag: /releases/latest 会 302 到 /releases/tag/vX.Y.Z。
+     * 不依赖 API 令牌, 也避开匿名 API 的限流。
+     */
+    private static ReleaseInfo checkByWeb() throws IOException {
+        Request req = new Request.Builder()
+                .url(WEB_LATEST)
+                .header("User-Agent", OkHttpUtil.UA)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .build();
+        String tag = "";
+        try (Response resp = CHK_CLIENT.newCall(req).execute()) {
+            int code = resp.code();
+            String location = resp.header("Location");
+            if (location != null) {
+                java.util.regex.Matcher m = TAG_IN_PATH.matcher(location);
+                if (m.find()) tag = m.group(1);
+            }
+            if (tag.isEmpty() && resp.isSuccessful() && resp.body() != null) {
+                java.util.regex.Matcher m = TAG_IN_PATH.matcher(resp.body().string());
+                if (m.find()) tag = m.group(1);
+            }
+            if (tag.isEmpty()) {
+                throw new IOException("http " + code + " for " + WEB_LATEST);
+            }
+        }
+        return buildInfoFromTag(tag);
+    }
+
+    private static ReleaseInfo buildInfoFromTag(String tag) {
+        ReleaseInfo info = new ReleaseInfo();
+        info.versionName = stripV(tag);
+        info.versionCode = versionCodeOf(info.versionName);
+        info.pageUrl = TAG_PAGE + tag;
+        // 附件命名由 release.sh 固定为 ming-tv-v<版本>.apk, 可直接拼直链
+        info.apkName = "ming-tv-" + tag + ".apk";
+        info.apkUrl = "https://gitee.com/" + GITEE_OWNER + "/" + GITEE_REPO
+                + "/releases/download/" + tag + "/" + info.apkName;
+        info.hasUpdate = info.versionCode > BuildConfig.VERSION_CODE;
+        return info;
     }
 
     /** 解析码云 /releases/latest 返回的 JSON */

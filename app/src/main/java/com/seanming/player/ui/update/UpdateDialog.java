@@ -48,8 +48,8 @@ public class UpdateDialog {
         // 弹窗不宜过长, 截断避免撑满屏幕
         if (body.length() > 600) body = body.substring(0, 600) + "\n…";
         String msg = "当前版本: v" + UpdateManager.currentVersionName()
-                + "\n最新版本: v" + info.versionName
-                + "\n\n" + body;
+                + "\n最新版本: v" + info.versionName;
+        if (!body.isEmpty()) msg += "\n\n" + body;
 
         AlertDialog.Builder b = new AlertDialog.Builder(act)
                 .setTitle("发现新版本 v" + info.versionName)
