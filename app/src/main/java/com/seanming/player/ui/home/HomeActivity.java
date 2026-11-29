@@ -529,7 +529,9 @@ public class HomeActivity extends AppCompatActivity {
 
     /** 首页轮播: 有推荐位才显示, 无数据时整行收起(不占高度) */
     private void updateHero() {
-        boolean show = homeList != null && !homeList.isEmpty();
+        // TV 横屏上轮播会被拉成约 6:1 的超宽长条, 放大后观感差, 只在手机/平板显示
+        boolean show = homeList != null && !homeList.isEmpty()
+                && ScreenUtil.deviceTier(this) != ScreenUtil.TIER_TV;
         heroVisible = show;
         if (heroBanner != null) heroBanner.setItems(show ? homeList : null);
         int want = (show && homeTabActive) ? 1 : 0;
