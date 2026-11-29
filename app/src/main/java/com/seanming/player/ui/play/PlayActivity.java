@@ -62,6 +62,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     /** 网盘直连等场景由外部传入的请求头(如 WebDAV Basic 认证) */
     private Map<String, String> directHeaders;
     private long pendingPos;
+    /** 重建内核前的播放状态: 原来在播则恢复播放(暂停状态保持不变) */
+    private boolean pendingPlaying;
     private boolean kernelFellBack = false;
     private Vod vod;
     private Site site;
@@ -502,8 +504,17 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         return new ExoKernel();
     }
 
-    /** 释放当前内核并按当前配置重建, 重放当前地址 */
+    /** 释放当前内核并按当前配置重建, 从当前进度续播(不回到片头) */
     private void rebuildKernel() {
+        // 必须在 release 之前取位置: 否则重建后只能从 pendingPos(通常是开播位置/0)开始,
+        // 表现为"换内核后从头播放"
+        if (kernel != null) {
+            long cur = kernel.getPosition();
+            // 出错回退时 getPosition() 可能已经是 0, 用每秒刷新的最近进度兜底
+            if (cur <= 0) cur = lastPlayPosition;
+            if (cur > 0) pendingPos = cur;
+            if (kernel.isPlaying()) pendingPlaying = true;
+        }
         if (kernel != null) {
             kernel.release();
             kernel = null;
@@ -517,7 +528,15 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         updateRenderButton();
         if (pendingUrl != null && !pendingUrl.isEmpty()) {
             kernel.setDataSource(pendingUrl, pendingHeaders, pendingPos);
+            // 原来在播就继续播; 原来是暂停状态则保持暂停
+            if (pendingPlaying) {
+                kernel.play();
+            } else {
+                // IJK 的 playWhenReady 默认 true, 新建内核不 pause 会自己播起来
+                kernel.pause();
+            }
         }
+        pendingPlaying = false;
     }
 
     /** 绑定内核回调(初始化与内核回退切换后共用) */
@@ -624,7 +643,6 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         String cur = PrefUtils.get(PrefUtils.K_IJK_DECODER, PrefUtils.IJK_HARDWARE);
         String next = PrefUtils.IJK_HARDWARE.equals(cur) ? PrefUtils.IJK_SOFTWARE : PrefUtils.IJK_HARDWARE;
         PrefUtils.put(PrefUtils.K_IJK_DECODER, next);
-        pendingPos = kernel != null ? kernel.getPosition() : 0;
         rebuildKernel();
         Toast.makeText(this, "已切换为 " + (PrefUtils.IJK_HARDWARE.equals(next) ? "硬解" : "软解"), Toast.LENGTH_SHORT).show();
     }
@@ -637,7 +655,6 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         }
         boolean surface = "surface".equals(PrefUtils.get(PrefUtils.K_RENDER, "texture"));
         PrefUtils.put(PrefUtils.K_RENDER, surface ? "texture" : "surface");
-        pendingPos = kernel != null ? kernel.getPosition() : 0;
         rebuildKernel();
         Toast.makeText(this, "渲染方式: " + (surface ? "TextureView" : "SurfaceView"), Toast.LENGTH_SHORT).show();
     }

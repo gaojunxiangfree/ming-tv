@@ -36,8 +36,16 @@ public class CspApi {
                 }
             };
 
+    /**
+     * 苹果CMS 接口统一用浏览器 UA 请求:
+     * 实测光速/虎牙/金鹰等采集站会对 okhttp/3.15 直接返回 403(表现为"网络异常"),
+     * 换成 Safari UA 后全部正常(见 2026-11 实测).
+     */
+    private static final java.util.Map<String, String> BROWSER_HEADERS = java.util.Collections.singletonMap(
+            "User-Agent", com.seanming.player.ui.play.PlayUrlResolver.PLAYBACK_UA);
+
     private static String query(String url) {
-        try { return OkHttpUtil.get(url); } catch (Exception e) { return null; }
+        try { return OkHttpUtil.get(url, BROWSER_HEADERS); } catch (Exception e) { return null; }
     }
 
     /** 带短缓存的查询: 命中时直接返回上次响应, 省掉一次网络往返 */

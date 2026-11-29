@@ -47,8 +47,9 @@ public class ApiConfig {
     private String apiUrl = "";
     private boolean loaded;
 
-    /** 默认接口源: 饭太硬(实测影视可播、直播源质量高) */
-    public static final String DEFAULT_API_URL = "http://www.xn--sss604efuw.cc/tv";
+    /** 默认接口源: 内置聚合源(12 个 CMS 采集源, 免配置且无 jar 依赖).
+     *  原默认源 饭太硬 www.xn--sss604efuw.cc/tv 已改为返回防爬 HTML, 不再可用. */
+    public static final String DEFAULT_API_URL = "assets://ios_config.json";
 
     /**
      * iOS 版内置搜索源(assets://ios_config.json): 与 iOS 版 SourceRegistry 一致的 12 个苹果CMS 采集源,
@@ -58,16 +59,52 @@ public class ApiConfig {
     public static final String IOS_API_URL = "assets://ios_config.json";
 
     /**
-     * 实测可用的内置可切换接口源: 首次启动预置到多源列表, 设置页可点击切换 / 长按删除.
-     * 饭太硬已实测可加载首页并正常播放(详情页小窗/全屏均可出画);
-     * 饭太硬 / 肥猫为图片伪装接口, 见 normalizeConfig();
-     * spider 相对地址(./xxx)会按接口地址自动补全.
+     * 已失效的内置源 -> 可用地址(null 表示直接移除).
+     * 内置源站点迁移后, 老用户升级会自动替换, 不需要手动删源/重加.
+     */
+    private static final String[][] DEAD_SOURCE_REPLACEMENTS = {
+            // 饭太硬: 原域名被防爬页接管, 官网给出的备用地址(图片伪装配置)
+            {"http://www.xn--sss604efuw.cc/tv",
+                    "https://cdn09022024.gitlink.org.cn/api/v1/repos/xxooo/in/raw/in.bmp"},
+            {"http://www.xn--sss604efuw.cc",
+                    "https://cdn09022024.gitlink.org.cn/api/v1/repos/xxooo/in/raw/in.bmp"},
+            // 影视仓(tvbox.* 与 9280 三代接口): 站点大多失效/无分类, 直接移除
+            {"http://tvbox.xn--4kq62z5rby2qupq9ub.top/", null},
+            {"http://tvbox.xn--4kq62z5rby2qupq9ub.top", null},
+            {"https://9280.kstore.vip/aiwex.json", null},
+            {"https://9280.kstore.space/aiwex.json", null},
+            {"https://9280.kstore.vip/newwex.json", null},
+            {"https://9280.kstore.vip/wex.json", null},
+            // 菜妮丝: 原地址已变成 App 下载页, 无可用接口, 直接移除
+            {"https://tv.xn--yhqu5zs87a.top", null},
+            {"https://tv.菜妮丝.top", null},
+    };
+
+    /** 内置源列表版本: 地址有迁移时 +1, 用于给老用户做一次失效地址替换 */
+    private static final int BUILTIN_SOURCE_VERSION = 3;
+    private static final String K_BUILTIN_SOURCE_VERSION = "builtin_source_version";
+
+    /** 死链替换: 返回替换后的地址, null 表示该源已废弃需移除, 原样返回表示无需处理 */
+    private static String replaceDeadSource(String url) {
+        if (url == null) return null;
+        for (String[] pair : DEAD_SOURCE_REPLACEMENTS) {
+            if (pair[0].equalsIgnoreCase(url.trim())) return pair[1];
+        }
+        return url;
+    }
+
+
+    /**
+     * 内置可切换接口源: 首次启动预置到多源列表, 设置页可点击切换 / 长按删除.
+     * 2026-11 实测: 原 饭太硬 www.xn--sss604efuw.cc/tv 与 菜妮丝 tv.xn--yhqu5zs87a.top 已失效
+     * (前者返回防爬 HTML, 后者变成 App 下载页), 已换成官网给出的新地址;
+     * 影视仓 tvbox.* / 9280 三代接口站点大多无分类, 已整体下架;
+     * 饭太硬为图片伪装接口(见 normalizeConfig), spider 相对地址(./xxx)会按接口地址自动补全.
      */
     private static final String[] BUILTIN_SOURCES = {
-            DEFAULT_API_URL,                            // 饭太硬(www.饭太硬.cc/tv) — 默认源
-            "https://tv.xn--yhqu5zs87a.top",            // 菜妮丝
-            "http://xn--z7x900a.net/tv",                // 肥猫(肥猫.net/tv)
-            "http://tvbox.xn--4kq62z5rby2qupq9ub.top/", // 影视仓(旧默认源, 影视站点受 wex 代理影响)
+            IOS_API_URL,                                                            // 内置聚合源(12 个 CMS 源)
+            "https://cdn09022024.gitlink.org.cn/api/v1/repos/xxooo/in/raw/in.bmp",  // 饭太硬(备用地址, 图片伪装)
+            "http://xn--z7x900a.net/tv",                                            // 肥猫
     };
 
     /**
@@ -305,25 +342,19 @@ public class ApiConfig {
         }
     }
 
-    /** 启动时尝试加载上次配置; 无配置时优先加载用户默认源, 失败回退到内置测试源 */
+    /** 启动时尝试加载上次配置; 无配置时优先加载用户默认源, 失败回退到内置源 */
     public void loadLast(ThreadUtils.Callback<Boolean> callback) {
-        String url = PrefUtils.get(PrefUtils.K_API_URL, "");
+        getSources();                      // 先跑一次内置源迁移(失效地址替换/移除)
+        String saved = PrefUtils.get(PrefUtils.K_API_URL, "");
+        String url = saved.isEmpty() ? "" : replaceDeadSource(saved);
+        if (url == null) url = "";         // 上次用的源已废弃: 回落到默认源
+        if (!url.equals(saved)) {
+            // 迁移后的地址要落盘, 否则下次启动还会拿到旧地址
+            PrefUtils.put(PrefUtils.K_API_URL, url);
+        }
         if (url.isEmpty()) {
             android.util.Log.i("ApiConfig", "no saved api url, try default source: " + DEFAULT_API_URL);
-            // 先尝试用户默认源, 失败回退内置 test_config.json
-            load(DEFAULT_API_URL, new ThreadUtils.Callback<Boolean>() {
-                @Override
-                public void onResult(Boolean ok) {
-                    callback.onResult(true);
-                }
-
-                @Override
-                public void onError(Throwable t) {
-                    android.util.Log.w("ApiConfig", "default source failed: " + t.getMessage()
-                            + " -> fallback built-in");
-                    loadBuiltIn(callback);
-                }
-            });
+            loadWithFallback(DEFAULT_API_URL, callback);
             return;
         }
         // 接口地址已变更: 强制重新加载
@@ -340,7 +371,40 @@ public class ApiConfig {
             ThreadUtils.main(() -> callback.onResult(true));
             return;
         }
-        load(url, callback);
+        loadWithFallback(url, callback);
+    }
+
+    /**
+     * 加载配置, 失败时自动回退到内置聚合源:
+     * 第三方接口随时可能失效, 回退后至少首页/搜索还能用, 不至于开屏就是空白页.
+     */
+    private void loadWithFallback(final String url, final ThreadUtils.Callback<Boolean> callback) {
+        load(url, new ThreadUtils.Callback<Boolean>() {
+            @Override
+            public void onResult(Boolean ok) {
+                callback.onResult(true);
+            }
+
+            @Override
+            public void onError(Throwable t) {
+                android.util.Log.w("ApiConfig", "source failed: " + url + " : " + t.getMessage());
+                if (IOS_API_URL.equals(url)) {
+                    loadBuiltIn(callback);
+                    return;
+                }
+                load(IOS_API_URL, new ThreadUtils.Callback<Boolean>() {
+                    @Override
+                    public void onResult(Boolean ok) {
+                        callback.onResult(true);
+                    }
+
+                    @Override
+                    public void onError(Throwable t2) {
+                        loadBuiltIn(callback);
+                    }
+                });
+            }
+        });
     }
 
     /** 内置测试源回退: 加载 assets/test_config.json (豆瓣直链 CMS) */
@@ -405,8 +469,40 @@ public class ApiConfig {
             if (cur != null && !cur.isEmpty() && !cur.startsWith("assets:")) {
                 if (!apiSources.contains(cur)) apiSources.add(0, cur);
             }
+            migrateDeadSources();
         }
         return apiSources;
+    }
+
+    /** 老用户升级: 把列表里已失效的内置源换成新地址, 废弃的源直接移除(只做一次) */
+    private void migrateDeadSources() {
+        if (PrefUtils.getInt(K_BUILTIN_SOURCE_VERSION, 0) >= BUILTIN_SOURCE_VERSION) return;
+        boolean changed = false;
+        for (int i = apiSources.size() - 1; i >= 0; i--) {
+            String url = apiSources.get(i);
+            String mapped = replaceDeadSource(url);
+            if (mapped == null) {
+                apiSources.remove(i);
+                changed = true;
+                android.util.Log.i("ApiConfig", "移除失效内置源: " + url);
+            } else if (!mapped.equals(url)) {
+                apiSources.set(i, mapped);   // 留下重复项由 addSource 去重
+                changed = true;
+                android.util.Log.i("ApiConfig", "失效内置源替换: " + url + " -> " + mapped);
+            }
+        }
+        // 去掉替换后可能产生的重复地址
+        List<String> dedup = new ArrayList<>();
+        for (String u : apiSources) {
+            if (!dedup.contains(u)) dedup.add(u);
+        }
+        if (dedup.size() != apiSources.size()) {
+            apiSources.clear();
+            apiSources.addAll(dedup);
+            changed = true;
+        }
+        PrefUtils.putInt(K_BUILTIN_SOURCE_VERSION, BUILTIN_SOURCE_VERSION);
+        if (changed) persistSources();
     }
 
     private void persistSources() {

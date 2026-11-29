@@ -81,6 +81,14 @@ public class DetailActivity extends AppCompatActivity {
     private boolean previewWasPlaying;
     /** 小窗是否已从 Exo 回退到 IJK(只回退一次, 避免死循环) */
     private boolean previewFellBack;
+    /** 小窗解析代次: 切换线路/选集会重新解析, 旧请求回来时直接丢弃, 避免起两个播放器叠音 */
+    private int previewGen;
+    /** 正在打开全屏页: 防止连点小窗重复 startActivity */
+    private boolean openingFullscreen;
+    /** 页面是否在前台: 小窗只在前台出声, 后台/全屏期间绝不起播(否则与全屏叠音) */
+    private boolean foreground = true;
+    /** 小窗已就绪但当时不在前台, 等回到前台再起播 */
+    private boolean previewPendingPlay;
     /** 全屏播放期间定时把小窗定位到全屏播放位置, 提前缓冲分片 */
     private final android.os.Handler previewSyncHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
@@ -210,25 +218,33 @@ public class DetailActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        // 离开详情页(如进入全屏播放): 记录小窗播放状态并暂停
-        if (previewKernel != null && previewStarted) {
-            previewWasPlaying = previewKernel.isPlaying();
-            previewPausePos = previewKernel.getPosition();
+        foreground = false;
+        // 离开详情页(如进入全屏播放): 记录小窗播放状态并暂停.
+        // 注意: 不能只判断 previewStarted —— 小窗还在缓冲/准备阶段时它仍是 false,
+        // 此时若不暂停, 小窗会继续在后台出声, 与全屏播放叠在一起.
+        if (previewKernel != null) {
+            if (!openingFullscreen) {
+                previewWasPlaying = previewKernel.isPlaying();
+                previewPausePos = previewKernel.getPosition();
+            }
             previewKernel.pause();
         }
         // 全屏播放期间持续把小窗定位到全屏最新位置(保持暂停),
         // 让 Exo 提前缓冲该位置的分片; 返回时直接 play 即可, 无需再等 seek 缓冲
-        if (previewWasPlaying) previewSyncHandler.post(previewSyncRunnable);
+        if (previewWasPlaying || previewPendingPlay) previewSyncHandler.post(previewSyncRunnable);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        foreground = true;
+        openingFullscreen = false;
         previewSyncHandler.removeCallbacks(previewSyncRunnable);
         // 返回详情页(从全屏/后台): 小窗自动续播。优先接着全屏结束位置, 否则用小窗暂停时位置
-        if (previewWasPlaying && previewKernel != null) {
+        if ((previewWasPlaying || previewPendingPlay) && previewKernel != null) {
             boolean wasPlaying = previewWasPlaying;
             previewWasPlaying = false;
+            previewPendingPlay = false;
             long target = (PlayActivity.lastPlayPosition > 0)
                     ? PlayActivity.lastPlayPosition : previewPausePos;
             // 全屏位置只用一次, 避免后续切后台误跳到旧位置
@@ -240,7 +256,7 @@ public class DetailActivity extends AppCompatActivity {
                     previewKernel.seekTo(target);
                 }
             }
-            if (previewStarted) previewKernel.play();
+            previewKernel.play();
             android.util.Log.i("DetailActivity", "preview resume: wasPlaying=" + wasPlaying
                     + " target=" + target + " cur=" + previewKernel.getPosition());
         }
@@ -262,14 +278,8 @@ public class DetailActivity extends AppCompatActivity {
             Toast.makeText(this, "暂无播放源", Toast.LENGTH_SHORT).show();
             return;
         }
-        int idx = previewIndex();
-        if (previewKernel != null && previewStarted) {
-            // 先记录播放状态再进全屏: 返回时据此自动续播小窗
-            previewWasPlaying = previewKernel.isPlaying();
-            previewPausePos = previewKernel.getPosition();
-        }
         PlayActivity.lastPlayPosition = 0; // 重置, 返回时以实际全屏结束位置为准
-        play(idx);
+        play(previewIndex());              // 暂停小窗/记录进度/防连点都在 play() 内统一处理
     }
 
     private int previewIndex() { return 0; }
@@ -279,12 +289,17 @@ public class DetailActivity extends AppCompatActivity {
         if (previewFrame == null || currentEpisodes.isEmpty()) return;
         final Vod.Episode ep = currentEpisodes.get(Math.max(0, index));
         final String flag = currentFlag;
+        // 代次: 切线路/选集会再次调用本方法, 旧请求晚回来时直接丢弃,
+        // 否则会再建一个小窗播放器, 与新播放器同时出声
+        final int gen = ++previewGen;
         // 需在主线/IO 解析真实播放地址(复用全屏同一套解析逻辑)
         ThreadUtils.io(() -> {
             PlayUrlResolver.Resolved r = PlayUrlResolver.resolve(site, flag, ep.url, null);
+            if (gen != previewGen) return;
             if (r == null || r.url == null || r.url.isEmpty()) {
                 // 解析失败: 显示点击提示(默认是小窗自动播放, 无文字)
                 ThreadUtils.main(() -> {
+                    if (gen != previewGen) return;
                     if (previewFrame == null || isFinishing()) return;
                     tvPreviewHint.setVisibility(View.VISIBLE);
                 });
@@ -298,6 +313,7 @@ public class DetailActivity extends AppCompatActivity {
             previewUrl = fUrl;
             previewHeaders = fHeaders;
             ThreadUtils.main(() -> {
+                if (gen != previewGen) return;
                 if (previewFrame == null || isFinishing()) return;
                 tvPreviewHint.setVisibility(View.GONE);
                 if (previewKernel != null) {
@@ -305,11 +321,22 @@ public class DetailActivity extends AppCompatActivity {
                     previewKernel = null;
                 }
                 previewFellBack = false;
+                previewStarted = false;
+                previewPendingPlay = false;
                 previewKernel = new ExoKernel();
                 previewKernel.init(DetailActivity.this, previewFrame);
                 attachPreviewListener();
                 previewKernel.setDataSource(fUrl, fHeaders, 0);
-                previewKernel.play();
+                // 只在页面前台起播: 解析是异步的, 期间可能已经点开全屏,
+                // 这时起播会和全屏抢声道(表现为两路声音重叠)
+                if (foreground) {
+                    previewKernel.play();
+                } else {
+                    // IJK 的 playWhenReady 默认是 true, 必须显式 pause 才能真正静音
+                    previewKernel.pause();
+                    previewPendingPlay = true;
+                    android.util.Log.i("DetailActivity", "preview ready but background, delay play");
+                }
                 tvPreviewHint.setVisibility(View.GONE);
             });
         });
@@ -318,12 +345,16 @@ public class DetailActivity extends AppCompatActivity {
     /** 小窗播放器监听: 硬解失败时回退 IJK 软解重试一次, 避免部分设备小窗一直黑屏 */
     private void attachPreviewListener() {
         if (previewKernel == null) return;
+        final PlayerKernel self = previewKernel;
         previewKernel.setListener(new PlayerKernel.Listener() {
             @Override public void onStateChanged(int state) {}
             @Override public void onIsPlayingChanged(boolean p) {
+                if (previewKernel != self) return;
                 if (p) previewStarted = true;
             }
             @Override public void onError(String message) {
+                // 已被新内核替换: 旧实例的回调直接忽略, 否则会多起一个播放器
+                if (previewKernel != self) return;
                 if (previewFellBack || previewUrl == null || previewFrame == null) return;
                 previewFellBack = true;
                 long pos = previewKernel != null ? previewKernel.getPosition() : 0;
@@ -336,7 +367,12 @@ public class DetailActivity extends AppCompatActivity {
                 previewKernel.init(DetailActivity.this, previewFrame);
                 attachPreviewListener();
                 previewKernel.setDataSource(previewUrl, previewHeaders, pos);
-                previewKernel.play();
+                if (foreground) {
+                    previewKernel.play();
+                } else {
+                    previewKernel.pause();   // IJK 默认 playWhenReady=true, 必须 pause 才不出声
+                    previewPendingPlay = true;
+                }
             }
             @Override public void onQualitiesChanged(List<PlayerKernel.Quality> q) {}
             @Override public void onVideoSizeChanged(int w, int h) {}
@@ -345,12 +381,15 @@ public class DetailActivity extends AppCompatActivity {
 
     /** 切换线路/选集后刷新小窗预览 */
     private void refreshPreview() {
+        previewGen++;                    // 让还在路上的旧解析结果失效, 避免起两个小窗播放器
         if (previewKernel != null) {
             previewKernel.release();
             previewKernel = null;
         }
         previewStarted = false;
         previewPausePos = 0;
+        previewWasPlaying = false;
+        previewPendingPlay = false;
         previewUrl = null;
         previewFellBack = false;
         // 默认小窗自动播放(无文字); 解析失败时由 startPreview 自行提示
@@ -685,6 +724,18 @@ public class DetailActivity extends AppCompatActivity {
             Toast.makeText(this, "暂无播放源", Toast.LENGTH_SHORT).show();
             return;
         }
+        // 幂等: 防止连点(遥控器/触摸)重复打开全屏页, 造成两个播放器同时出声
+        if (openingFullscreen) return;
+        openingFullscreen = true;
+        // 立刻暂停小窗(不能等 onPause): 全屏页起播后小窗若还在缓冲/播放, 声音会重叠
+        if (previewKernel != null) {
+            if (!previewWasPlaying) {
+                previewWasPlaying = previewKernel.isPlaying();
+                long pos = previewKernel.getPosition();
+                if (pos > 0) previewPausePos = pos;
+            }
+            previewKernel.pause();
+        }
         Intent i = new Intent(this, PlayActivity.class);
         i.putExtra("vod", vod);
         // siteKey 是 transient 字段, Intent 序列化 vod 时会丢失,
@@ -693,7 +744,7 @@ public class DetailActivity extends AppCompatActivity {
         i.putExtra("flag", currentFlag);
         i.putExtra("index", index);
         // 从小窗预览进入全屏时, 带上小窗已播位置, 全屏从此续播
-        if (previewStarted && previewPausePos > 0) {
+        if (previewPausePos > 0) {
             i.putExtra("startPos", previewPausePos);
         }
         startActivity(i);
