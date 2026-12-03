@@ -19,14 +19,16 @@ public class OkHttpUtil {
     private static final AtomicLong TOTAL_BYTES = new AtomicLong();
 
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .dns(new SafeDns())
             // 播放与接口共用连接池: 解析接口已建立的 TLS 连接可被播放器直接复用,
-            // 省掉 CDN 握手(实测 0.4~2.5s), 明显加快起播
-            .connectionPool(new okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
+            // 省掉 CDN 握手(实测 0.4~2.5s), 明显加快起播.
+            // 池子放大到 16: 首页同时拉 20+ 张海报时不会反复关旧连接、重开新连接
+            .connectionPool(new okhttp3.ConnectionPool(16, 10, TimeUnit.MINUTES))
+            .dispatcher(buildDispatcher())
             .retryOnConnectionFailure(true)
             // 统计下载字节数, 供播放页顶栏实时显示网速
             .addInterceptor(chain -> {
@@ -42,6 +44,17 @@ public class OkHttpUtil {
 
     /** 累计下载字节数(全网所有 OkHttp 请求), 用于计算网速 */
     public static long totalBytes() { return TOTAL_BYTES.get(); }
+
+    /**
+     * 并发调度: 默认每主机只允许 5 个请求, 首页十几张海报来自同一图床时会被排队,
+     * 表现为"海报一张张慢慢冒出来". 这里放宽到每主机 12 个并发, 总并发 64.
+     */
+    private static okhttp3.Dispatcher buildDispatcher() {
+        okhttp3.Dispatcher d = new okhttp3.Dispatcher();
+        d.setMaxRequests(64);
+        d.setMaxRequestsPerHost(12);
+        return d;
+    }
 
     /** 包装 Source 统计读取字节数 */
     private static final class CountingSource extends okio.ForwardingSource {

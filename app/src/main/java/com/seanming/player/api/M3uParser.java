@@ -79,10 +79,11 @@ public class M3uParser {
         }
     }
 
-    private static final okhttp3.OkHttpClient LIVE_CLIENT = new okhttp3.OkHttpClient.Builder()
+    /** 直播源拉取客户端: 复用全局连接池/DNS 缓存, 只把超时压短, 避免代理源卡住整个列表 */
+    private static final okhttp3.OkHttpClient LIVE_CLIENT = com.seanming.player.util.OkHttpUtil.client()
+            .newBuilder()
             .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
-            .followRedirects(true)
             .build();
 
     /**

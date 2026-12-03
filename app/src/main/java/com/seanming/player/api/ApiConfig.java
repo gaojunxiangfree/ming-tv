@@ -118,6 +118,14 @@ public class ApiConfig {
             "https://iptv-org.github.io/iptv/countries/cn.m3u",                     // iptv-org 国内源(145频道)
             "https://sub.ottiptv.cc/huyayqk.m3u",                                   // 简片系·虎牙一起看(1093路, 直播互动)
             "https://sub.ottiptv.cc/douyuyqk.m3u",                                  // 简片系·斗鱼一起看(941路, 直播互动)
+            "https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",   // vbskycn(630频道, 央视/卫视/地方)
+            "https://raw.githubusercontent.com/wwb521/live/main/tv.m3u",            // wwb521(280频道, 含港澳台)
+    };
+
+    /** 1.2.11 新增的直播源: 老用户升级后补一次(删除过的不再复活) */
+    private static final String[] EXTRA_LIVE_SOURCES = {
+            "https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
+            "https://raw.githubusercontent.com/wwb521/live/main/tv.m3u",
     };
 
     /** 兜底直播源: 配置的直播源全部解析失败时才启用, 保证直播页不为空 */
@@ -226,6 +234,14 @@ public class ApiConfig {
                     if (!liveSources.contains(u)) liveSources.add(u);
                 }
                 PrefUtils.putBool(PrefUtils.K_LIVE_SOURCES_SEEDED, true);
+                persistLiveSources();
+            }
+            // 新增的直播源对老用户补一次(已在列表中的不会重复添加)
+            if (!PrefUtils.getBool(PrefUtils.K_LIVE_EXTRA_SEEDED, false)) {
+                for (String u : EXTRA_LIVE_SOURCES) {
+                    if (!liveSources.contains(u)) liveSources.add(u);
+                }
+                PrefUtils.putBool(PrefUtils.K_LIVE_EXTRA_SEEDED, true);
                 persistLiveSources();
             }
         }
@@ -379,7 +395,7 @@ public class ApiConfig {
      * 第三方接口随时可能失效, 回退后至少首页/搜索还能用, 不至于开屏就是空白页.
      */
     private void loadWithFallback(final String url, final ThreadUtils.Callback<Boolean> callback) {
-        load(url, new ThreadUtils.Callback<Boolean>() {
+        loadStartup(url, new ThreadUtils.Callback<Boolean>() {
             @Override
             public void onResult(Boolean ok) {
                 callback.onResult(true);
@@ -543,15 +559,45 @@ public class ApiConfig {
      * 加载接口配置(异步).
      * 支持 assets:// 前缀加载内置资源(如 iOS 版搜索源 ios_config.json),
      * 其余视为远程 URL 用 OkHttp 拉取.
+     * 显式加载(切换接口源)始终联网, 保证拿到的站点列表是最新的.
      */
     public void load(String url, ThreadUtils.Callback<Boolean> callback) {
+        loadInternal(url, false, callback);
+    }
+
+    /**
+     * 启动加载: 优先读本地缓存, 冷启动不再等几 MB 的远程配置.
+     * 缓存超过 6 小时或没有缓存时联网; 联网失败则回退旧缓存, 最后才走内置兜底源.
+     */
+    private void loadStartup(String url, ThreadUtils.Callback<Boolean> callback) {
+        loadInternal(url, true, callback);
+    }
+
+    private void loadInternal(String url, final boolean preferCache, ThreadUtils.Callback<Boolean> callback) {
         final String target = url.trim();
         ThreadUtils.call(() -> {
             String json;
             if (target.startsWith("assets://")) {
                 json = readAsset(target.substring("assets://".length()));
             } else {
-                json = OkHttpUtil.get(target);
+                String cached = preferCache ? readConfigCache(target, CONFIG_CACHE_TTL_MS) : null;
+                if (cached != null) {
+                    android.util.Log.i("ApiConfig", "config cache hit: " + target);
+                    json = cached;
+                } else {
+                    try {
+                        json = OkHttpUtil.get(target);
+                        writeConfigCache(target, json);
+                    } catch (Throwable netErr) {
+                        String stale = preferCache ? readConfigCache(target, 0) : null;
+                        if (stale == null) {
+                            if (netErr instanceof Exception) throw (Exception) netErr;
+                            throw new RuntimeException(netErr);
+                        }
+                        android.util.Log.w("ApiConfig", "config net failed, use stale cache: " + target);
+                        json = stale;
+                    }
+                }
             }
             parse(normalizeConfig(json), target);
             return true;
@@ -571,6 +617,62 @@ public class ApiConfig {
                 callback.onError(t);
             }
         });
+    }
+
+    /** 接口配置本地缓存时长: 6 小时内冷启动直接用缓存, 之后联网拉最新 */
+    private static final long CONFIG_CACHE_TTL_MS = 6 * 60 * 60_000L;
+
+    private static java.io.File configCacheFile(String url) {
+        java.io.File dir = new java.io.File(appCtx.getCacheDir(), "api_config");
+        if (!dir.exists()) dir.mkdirs();
+        return new java.io.File(dir, md5Hex(url) + ".json");
+    }
+
+    /** 读取配置缓存; maxAgeMs=0 表示允许使用任意旧缓存 */
+    private static String readConfigCache(String url, long maxAgeMs) {
+        try {
+            java.io.File f = configCacheFile(url);
+            if (!f.isFile() || f.length() == 0) return null;
+            if (maxAgeMs > 0 && System.currentTimeMillis() - f.lastModified() > maxAgeMs) return null;
+            InputStream is = new java.io.FileInputStream(f);
+            StringBuilder sb = new StringBuilder();
+            InputStreamReader r = new InputStreamReader(is);
+            char[] buf = new char[8192];
+            int n;
+            while ((n = r.read(buf)) != -1) sb.append(buf, 0, n);
+            r.close();
+            String s = sb.toString();
+            return s.isEmpty() ? null : s;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void writeConfigCache(String url, String json) {
+        try {
+            java.io.File f = configCacheFile(url);
+            java.io.File tmp = new java.io.File(f.getAbsolutePath() + ".tmp");
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
+            fos.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            fos.close();
+            if (!tmp.renameTo(f)) {
+                f.delete();
+                tmp.renameTo(f);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static String md5Hex(String s) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
+            byte[] d = md.digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(d.length * 2);
+            for (byte b : d) sb.append(Character.forDigit((b >> 4) & 0xF, 16))
+                    .append(Character.forDigit(b & 0xF, 16));
+            return sb.toString();
+        } catch (Throwable t) {
+            return Integer.toHexString(s.hashCode());
+        }
     }
 
     /** 读取 assets 下的接口配置文件(供 assets:// 内置源使用) */

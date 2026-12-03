@@ -21,13 +21,16 @@ import java.util.List;
  */
 public class CspApi {
 
-    /** 首页并行请求用的小线程池: 分类与海报列表互不依赖, 并行可省一个往返 */
+    /** 首页并行请求用的小线程池: 分类、海报列表与首个分类预取互不依赖, 并行可省多个往返 */
     private static final java.util.concurrent.ExecutorService PARALLEL =
-            java.util.concurrent.Executors.newFixedThreadPool(2);
+            java.util.concurrent.Executors.newFixedThreadPool(3);
 
-    /** 接口响应短缓存(60 秒): 反复进出首页/分类时直接用上次 JSON, 免掉重复网络请求 */
-    private static final long CACHE_TTL_MS = 60_000L;
-    private static final int CACHE_MAX = 24;
+    /** 接口响应短缓存: 反复进出首页/分类/详情时直接用上次 JSON, 免掉重复网络请求 */
+    private static final long TTL_HOME = 5 * 60_000L;      // 首页 ac=list
+    private static final long TTL_LIST = 3 * 60_000L;      // 分类列表 / 首页海报列表
+    private static final long TTL_DETAIL = 10 * 60_000L;   // 详情
+    private static final long TTL_SEARCH = 60_000L;        // 搜索
+    private static final int CACHE_MAX = 60;
     private static final java.util.Map<String, Object[]> CACHE =
             new java.util.LinkedHashMap<String, Object[]>(16, 0.75f, true) {
                 @Override
@@ -35,6 +38,9 @@ public class CspApi {
                     return size() > CACHE_MAX;
                 }
             };
+    /** 同一 URL 的在途请求: 首页预取与用户点击同时命中时只发一次网络请求 */
+    private static final java.util.Map<String, java.util.concurrent.Future<String>> IN_FLIGHT =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * 苹果CMS 接口统一用浏览器 UA 请求:
@@ -49,19 +55,39 @@ public class CspApi {
     }
 
     /** 带短缓存的查询: 命中时直接返回上次响应, 省掉一次网络往返 */
-    private static String queryCached(String url) {
+    private static String queryCached(String url, long ttl) {
         long now = System.currentTimeMillis();
         synchronized (CACHE) {
             Object[] hit = CACHE.get(url);
-            if (hit != null && now - (Long) hit[1] < CACHE_TTL_MS) {
+            if (hit != null && now < (Long) hit[1]) {
                 android.util.Log.i("CspApi", "cache hit: " + url);
                 return (String) hit[0];
             }
         }
-        String json = query(url);
+        // 在途去重: 同一 URL 已有请求在跑就等它, 避免"预取 + 用户点击"重复拉同一页
+        boolean owner = false;
+        java.util.concurrent.Future<String> running = IN_FLIGHT.get(url);
+        if (running == null) {
+            java.util.concurrent.FutureTask<String> task =
+                    new java.util.concurrent.FutureTask<>(() -> query(url));
+            running = IN_FLIGHT.putIfAbsent(url, task);
+            if (running == null) {
+                running = task;
+                owner = true;
+                task.run();
+            }
+        }
+        String json;
+        try {
+            json = running.get(25, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (owner) IN_FLIGHT.remove(url, running);
+        }
         if (json != null) {
             synchronized (CACHE) {
-                CACHE.put(url, new Object[]{json, now});
+                CACHE.put(url, new Object[]{json, System.currentTimeMillis() + ttl});
             }
         }
         return json;
@@ -73,9 +99,9 @@ public class CspApi {
         Result r = new Result();
         // 海报列表请求先在后台发起, 与下面的分类请求并行
         java.util.concurrent.Future<String> fList =
-                PARALLEL.submit(() -> queryCached(base + "?ac=videolist&pg=1"));
+                PARALLEL.submit(() -> queryCached(base + "?ac=videolist&pg=1", TTL_LIST));
         // 1. ac=list 获取分类列表(class)
-        String json = queryCached(base + "?ac=list");
+        String json = queryCached(base + "?ac=list", TTL_HOME);
         if (json == null) {
             fList.cancel(true);
             return Result.error("network error");
@@ -103,10 +129,12 @@ public class CspApi {
             fList.cancel(true);
             return Result.error("parse: " + e.getMessage());
         }
-        // 2. 取并行请求的带海报列表, 替换掉无海报的兜底列表
+        // 2. 取并行请求的带海报列表, 替换掉无海报的兜底列表.
+        //    最多等 8 秒: 个别采集站列表接口很慢, 等太久会让首页一直转圈;
+        //    超时就先用 ac=list 的兜底列表(有片名/备注, 只是海报为空), 不让用户干等
         String json2 = null;
         try {
-            json2 = fList.get(25, java.util.concurrent.TimeUnit.SECONDS);
+            json2 = fList.get(8, java.util.concurrent.TimeUnit.SECONDS);
         } catch (Exception ignored) {}
         if (json2 != null) {
             try {
@@ -121,7 +149,20 @@ public class CspApi {
                 }
             } catch (Exception ignored) {}
         }
+        // 3. 预取首个分类第一页: 用户通常紧接着点第一个分类, 提前拉好即可秒开
+        prefetchFirstCategory(base, r.classes);
         return r;
+    }
+
+    /** 后台预取首个分类(已缓存则直接命中缓存, 不产生额外请求) */
+    private static void prefetchFirstCategory(String base, List<VodClass> classes) {
+        if (classes == null || classes.isEmpty()) return;
+        String tid = classes.get(0).type_id;
+        if (tid == null || tid.isEmpty()) return;
+        final String url = base + "?ac=videolist&t=" + tid + "&pg=1";
+        try {
+            PARALLEL.execute(() -> queryCached(url, TTL_LIST));
+        } catch (Throwable ignored) {}
     }
 
     /** 首页推荐(用最近更新充数, 如需精确则改调用 homeContent) */
@@ -138,7 +179,7 @@ public class CspApi {
         sb.append("?ac=videolist");
         if (tid != null && !tid.isEmpty()) sb.append("&t=").append(tid);
         sb.append("&pg=").append(pg);
-        String json = queryCached(sb.toString());
+        String json = queryCached(sb.toString(), TTL_LIST);
         if (json == null) return Result.error("network error");
         Result r = new Result();
         try {
@@ -165,7 +206,7 @@ public class CspApi {
         if (!site.getApi().endsWith("/")) sb.append("/");
         sb.append("?ac=detail");
         sb.append("&ids=").append(ids.get(0));
-        String json = queryCached(sb.toString());
+        String json = queryCached(sb.toString(), TTL_DETAIL);
         if (json == null) return Result.error("network error");
         Result r = new Result();
         try {
@@ -194,7 +235,7 @@ public class CspApi {
             sb.append("&wd=").append(key);
         }
         sb.append("&pg=").append(pg);
-        String json = query(sb.toString());
+        String json = queryCached(sb.toString(), TTL_SEARCH);
         if (json == null) return Result.error("network error");
         Result r = new Result();
         try {

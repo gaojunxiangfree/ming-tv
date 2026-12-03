@@ -7,6 +7,7 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.11 2026-12-03  优化所有源访问速度(DNS缓存/连接池/响应缓存/配置本地缓存/首页预取), 新增极速/360/速播采集源与2个直播源
 //  1.2.10 2026-12-03  修复全屏播放不铺满: 播放页沉浸式全屏, 宽画幅视频自动裁边铺满
 //  1.2.9  2026-12-03  TV 档字号整体调大(片名38/正文30/入口30), 首页功能栏恢复单行并去掉图标
 //  1.2.8  2026-12-03  TV 档字号回调至 34/26/22, 修正 1.2.7 字号过小
@@ -29,8 +30,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10210
-def appVersionName = '1.2.10'
+def appVersionCode = 10211
+def appVersionName = '1.2.11'
 def apkBaseName = 'ming-tv'
 
 android {

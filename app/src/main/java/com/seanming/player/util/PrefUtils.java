@@ -34,6 +34,8 @@ public class PrefUtils {
     public static final String K_LIVE_SOURCES = "live_sources";
     /** 内置直播源是否已一次性并入列表 */
     public static final String K_LIVE_SOURCES_SEEDED = "live_sources_seeded";
+    /** 1.2.11 新增直播源是否已给老用户补过一次 */
+    public static final String K_LIVE_EXTRA_SEEDED = "live_extra_seeded";
     /** 是否额外跟随接口自带的直播源: "1"是 / "0"否 */
     public static final String K_LIVE_USE_API = "live_use_api";
     public static final String K_HOME_SITE = "home_site";
