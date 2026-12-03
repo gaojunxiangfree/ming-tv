@@ -150,14 +150,15 @@ public final class ScreenUtil {
      *  <p>部分投影仪/电视 density 偏高导致可用宽度 dp < 840, 资源限定符落到手机/平板档,
      *  与档位判定(无触摸屏 → TV)脱节, 字体会明显偏小. 这里按档位强制, 保证 TV 档永远用大字号. */
     private static int tvTextSizeSp(int dimenRes) {
-        if (dimenRes == R.dimen.sm_text_title) return 40;
-        if (dimenRes == R.dimen.sm_text_body) return 32;
-        if (dimenRes == R.dimen.sm_text_small) return 28;
-        if (dimenRes == R.dimen.sm_text_label) return 28;
-        if (dimenRes == R.dimen.sm_text_empty) return 28;
-        if (dimenRes == R.dimen.sm_text_clock) return 34;
-        if (dimenRes == R.dimen.sm_text_epg) return 24;
-        if (dimenRes == R.dimen.sm_text_search_info) return 26;
+        if (dimenRes == R.dimen.sm_text_title) return 30;
+        if (dimenRes == R.dimen.sm_text_body) return 22;
+        if (dimenRes == R.dimen.sm_text_bar) return 18;
+        if (dimenRes == R.dimen.sm_text_small) return 18;
+        if (dimenRes == R.dimen.sm_text_label) return 20;
+        if (dimenRes == R.dimen.sm_text_empty) return 20;
+        if (dimenRes == R.dimen.sm_text_clock) return 24;
+        if (dimenRes == R.dimen.sm_text_epg) return 16;
+        if (dimenRes == R.dimen.sm_text_search_info) return 18;
         return 0;
     }
 
@@ -186,9 +187,9 @@ public final class ScreenUtil {
     public static void applyTvTextSizes(View root) {
         if (root == null || deviceTier(root.getContext()) != TIER_TV) return;
         int[] dimens = {
-                R.dimen.sm_text_title, R.dimen.sm_text_body, R.dimen.sm_text_small,
-                R.dimen.sm_text_label, R.dimen.sm_text_empty, R.dimen.sm_text_clock,
-                R.dimen.sm_text_epg, R.dimen.sm_text_search_info
+                R.dimen.sm_text_title, R.dimen.sm_text_body, R.dimen.sm_text_bar,
+                R.dimen.sm_text_small, R.dimen.sm_text_label, R.dimen.sm_text_empty,
+                R.dimen.sm_text_clock, R.dimen.sm_text_epg, R.dimen.sm_text_search_info
         };
         // 当前配置下各 dimen 解析出的 px 值
         float[] px = new float[dimens.length];

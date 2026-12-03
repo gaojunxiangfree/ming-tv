@@ -6,6 +6,8 @@
 <resources>
     <dimen name="sm_text_title">21sp</dimen>
     <dimen name="sm_text_body">16sp</dimen>
+    <!-- 首页功能入口: 比正文小一档, 避免入口拥挤 -->
+    <dimen name="sm_text_bar">15sp</dimen>
     <dimen name="sm_text_small">13sp</dimen>
     <dimen name="sm_text_label">17sp</dimen>
     <dimen name="sm_text_empty">15sp</dimen>

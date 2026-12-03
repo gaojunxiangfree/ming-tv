@@ -7,6 +7,8 @@
 <resources>
     <dimen name="sm_text_title">18sp</dimen>
     <dimen name="sm_text_body">14sp</dimen>
+    <!-- 首页功能入口: 比正文小一档, 避免入口拥挤 -->
+    <dimen name="sm_text_bar">13sp</dimen>
     <dimen name="sm_text_small">12sp</dimen>
     <!-- 设置页分组标签 -->
     <dimen name="sm_text_label">16sp</dimen>
