@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 分类 Tab 文字色: 选中橙色 / 普通灰 / 聚焦白 -->
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_selected="true" android:color="@color/sm_primary" />
-    <item android:state_focused="true" android:color="@color/sm_text" />
-    <item android:color="@color/sm_text_dim" />
-</selector>

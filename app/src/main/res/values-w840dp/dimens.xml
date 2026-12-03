@@ -9,10 +9,6 @@
     <dimen name="sm_text_title">40sp</dimen>
     <dimen name="sm_text_body">32sp</dimen>
     <dimen name="sm_text_small">28sp</dimen>
-    <dimen name="sm_text_bar">22sp</dimen>
-    <dimen name="sm_row_card_w">190dp</dimen>
-    <dimen name="sm_ep_w">84dp</dimen>
-    <dimen name="sm_ep_h">56dp</dimen>
     <dimen name="sm_text_label">28sp</dimen>
     <dimen name="sm_text_empty">28sp</dimen>
     <dimen name="sm_text_clock">34sp</dimen>
@@ -26,7 +22,6 @@
     <dimen name="sm_poster_span">20dp</dimen>
     <dimen name="sm_focus_scale">1.08</dimen>
     <dimen name="sm_focus_border">3dp</dimen>
-    <dimen name="sm_card_radius">14dp</dimen>
-    <dimen name="sm_hero_h">160dp</dimen>
+    <dimen name="sm_card_radius">10dp</dimen>
     <dimen name="sm_safe_edge">40dp</dimen>
 </resources>

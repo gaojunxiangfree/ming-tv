@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 轮播聚焦描边(作为最上层覆盖视图, 不被 clipToOutline 裁掉) -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="#00000000" />
-    <stroke android:width="3dp" android:color="@color/sm_primary" />
-    <corners android:radius="14dp" />
-</shape>

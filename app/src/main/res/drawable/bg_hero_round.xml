@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 轮播圆角底(配合 clipToOutline 裁切大图) -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="@color/sm_surface" />
-    <corners android:radius="14dp" />
-</shape>

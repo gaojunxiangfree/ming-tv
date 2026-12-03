@@ -163,16 +163,15 @@
                                 android:id="@+id/btnPlay"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:background="@drawable/bg_play_cta"
-                                android:paddingLeft="30dp"
+                                android:background="@drawable/bg_button_selector"
+                                android:paddingLeft="28dp"
                                 android:paddingTop="10dp"
-                                android:paddingRight="30dp"
+                                android:paddingRight="28dp"
                                 android:paddingBottom="10dp"
                                 android:focusable="true"
                                 android:text="@string/detail_play"
                                 android:textSize="@dimen/sm_text_body"
-                                android:textColor="#FFFFFF"
-                                android:textStyle="bold" />
+                                android:textColor="@color/sm_text" />
 
                             <TextView
                                 android:id="@+id/btnQuickSearch"

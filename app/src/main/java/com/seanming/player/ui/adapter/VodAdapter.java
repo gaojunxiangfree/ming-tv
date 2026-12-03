@@ -59,49 +59,40 @@ public class VodAdapter extends RecyclerView.Adapter<VodAdapter.VH> {
 
     @Override
     public void onBindViewHolder(@NonNull VH h, int position) {
-        bindItem(h.itemView, items.get(position), currentTabName, listener);
-    }
-
-    /** 绑定一张海报卡片; 首页横排分组直接复用同一套渲染逻辑 */
-    public static void bindItem(View itemView, Vod v, String fallbackTag, OnItemClickListener listener) {
-        TextView name = itemView.findViewById(R.id.tvName);
-        TextView year = itemView.findViewById(R.id.tvYear);
-        TextView tagView = itemView.findViewById(R.id.tvTag);
-        TextView scoreView = itemView.findViewById(R.id.tvScore);
-        ImageView poster = itemView.findViewById(R.id.ivPoster);
-        name.setText(v.vod_name == null ? "" : v.vod_name);
+        Vod v = items.get(position);
+        h.name.setText(v.vod_name == null ? "" : v.vod_name);
         // 年份 + 备注: 有备注时显示备注(如"更新至32集"), 否则显示年份
-        String yearText = v.vod_year == null ? "" : v.vod_year;
+        String year = v.vod_year == null ? "" : v.vod_year;
         String remarks = v.vod_remarks == null ? "" : v.vod_remarks;
         if (!remarks.isEmpty()) {
-            year.setText(remarks);
-        } else if (!yearText.isEmpty()) {
-            year.setText(yearText + "年");
+            h.year.setText(remarks);
+        } else if (!year.isEmpty()) {
+            h.year.setText(year + "年");
         } else {
-            year.setText("");
+            h.year.setText("");
         }
         // 评分(黄底角标, 无评分隐藏)
         String score = v.vod_score == null ? "" : v.vod_score.trim();
         if (score.isEmpty()) {
-            scoreView.setVisibility(View.GONE);
+            h.score.setVisibility(View.GONE);
         } else {
-            scoreView.setVisibility(View.VISIBLE);
-            scoreView.setText(score);
+            h.score.setVisibility(View.VISIBLE);
+            h.score.setText(score);
         }
-        // 左下标签: 优先源返回的标签, 否则用当前分类名占位
+        // 左上标签: 优先源返回的标签, 否则用当前分类名占位
         String tag = v.vod_tag == null ? "" : v.vod_tag.trim();
         if (tag.isEmpty()) tag = v.type_name == null ? "" : v.type_name.trim();
-        if (tag.isEmpty() && fallbackTag != null) tag = fallbackTag;
+        if (tag.isEmpty()) tag = currentTabName == null ? "" : currentTabName;
         if (tag.isEmpty()) {
-            tagView.setVisibility(View.GONE);
+            h.tag.setVisibility(View.GONE);
         } else {
-            tagView.setVisibility(View.VISIBLE);
-            tagView.setText(tag);
+            h.tag.setVisibility(View.VISIBLE);
+            h.tag.setText(tag);
         }
-        ImageUtil.loadPoster(poster, v.vod_pic);
-        itemView.setOnClickListener(view -> { if (listener != null) listener.onClick(v); });
+        ImageUtil.loadPoster(h.poster, v.vod_pic);
+        h.itemView.setOnClickListener(view -> { if (listener != null) listener.onClick(v); });
         // 焦点变化时缩放动画, 让用户知道当前焦点位置
-        itemView.setOnFocusChangeListener((view, hasFocus) -> {
+        h.itemView.setOnFocusChangeListener((view, hasFocus) -> {
             if (hasFocus) {
                 view.animate().scaleX(1.08f).scaleY(1.08f).setDuration(150).start();
             } else {
@@ -114,10 +105,15 @@ public class VodAdapter extends RecyclerView.Adapter<VodAdapter.VH> {
     public int getItemCount() { return items.size(); }
 
     static class VH extends RecyclerView.ViewHolder {
-        final ImageView poster;
+        ImageView poster;
+        TextView name, year, tag, score;
         VH(View v) {
             super(v);
             poster = v.findViewById(R.id.ivPoster);
+            name = v.findViewById(R.id.tvName);
+            year = v.findViewById(R.id.tvYear);
+            tag = v.findViewById(R.id.tvTag);
+            score = v.findViewById(R.id.tvScore);
         }
     }
 }

@@ -112,15 +112,15 @@ public final class ScreenUtil {
         }
     }
 
-    /** 选集网格列数(详情页): 数字小方块, 列数比海报更多(芒果TV 风格) */
+    /** 选集网格列数(详情页): 单集按钮较小, 列数比海报更多 */
     public static int episodeColumns(Context ctx) {
         switch (deviceTier(ctx)) {
             case TIER_PHONE:
-                return calcGridColumns(ctx, 68, 5, 8);
+                return calcGridColumns(ctx, 90, 4, 7);
             case TIER_TABLET:
-                return calcGridColumns(ctx, 84, 6, 10);
+                return calcGridColumns(ctx, 110, 5, 9);
             default:
-                return calcGridColumns(ctx, 96, 6, 12);
+                return calcGridColumns(ctx, 130, 5, 12);
         }
     }
 
