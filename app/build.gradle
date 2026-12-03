@@ -7,6 +7,7 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.7  2026-12-03  TV 档字号下调(片名/选集标题30sp, 正文22sp), 首页功能栏改两行避免入口被裁
 //  1.2.6  2026-12-03  回滚芒果TV UI 改版, 恢复 1.2.2 版界面; 保留检查更新修复与手机端布局修复
 //  1.2.5  2026-11-29  修复检查更新失败: 码云匿名 API 限流 403, 改为解析发行版网页跳转
 //  1.2.4  2026-11-29  TV 档不再显示首页大图轮播(超宽长条放大后观感差)
@@ -25,8 +26,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10206
-def appVersionName = '1.2.6'
+def appVersionCode = 10207
+def appVersionName = '1.2.7'
 def apkBaseName = 'ming-tv'
 
 android {
