@@ -14,9 +14,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
-
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -233,6 +235,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_play);
+        if (needImmersiveFullscreen()) enterImmersiveFullscreen();
         ScreenUtil.applyTvTextSizes(findViewById(android.R.id.content));
 
         vod = (Vod) getIntent().getSerializableExtra("vod");
@@ -982,6 +985,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         boolean landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        if (landscape) enterImmersiveFullscreen();
         if (btnFullscreen != null) {
             btnFullscreen.setImageResource(landscape
                     ? R.drawable.ic_fullscreen_exit : R.drawable.ic_fullscreen);
@@ -1777,6 +1781,34 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     protected void onResume() {
         super.onResume();
         posHandler.postDelayed(posTicker, 200);
+    }
+
+    /** 是否需要沉浸式全屏: 电视/投影仪始终全屏, 手机仅在横屏播放时全屏 */
+    private boolean needImmersiveFullscreen() {
+        return ScreenUtil.deviceTier(this) == ScreenUtil.TIER_TV
+                || getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    /**
+     * 隐藏状态栏与导航栏并让画面铺到屏幕边缘.
+     * <p>部分电视盒子会保留底部系统导航栏, 只靠主题的 windowFullscreen 会留下一条黑边,
+     * 导致全屏播放时画面不能占满整个屏幕.
+     */
+    private void enterImmersiveFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (controller == null) return;
+        controller.setSystemBarsBehavior(
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        controller.hide(WindowInsetsCompat.Type.systemBars());
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && needImmersiveFullscreen()) enterImmersiveFullscreen();
     }
 
     private void setupFocusAnim(android.view.View view) {

@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
 import com.seanming.player.util.OkHttpUtil;
@@ -157,10 +158,28 @@ public class ExoKernel implements PlayerKernel {
                     currentQuality = new Quality(labelFor(videoSize.width, videoSize.height),
                             videoSize.width, videoSize.height);
                     android.util.Log.i("ExoKernel", "onVideoSizeChanged " + videoSize.width + "x" + videoSize.height);
+                    applyResizeMode(videoSize.width, videoSize.height,
+                            videoSize.pixelWidthHeightRatio);
                     if (listener != null) listener.onVideoSizeChanged(videoSize.width, videoSize.height);
                 }
             }
         });
+    }
+
+    /**
+     * 宽画幅视频(如 2160x1080)铺满屏幕: 视频比屏幕更宽时用 ZOOM 裁掉少量左右边缘,
+     * 避免上下留黑边; 窄画幅(4:3 等)仍按 FIT 等比显示, 防止裁掉过多内容.
+     */
+    private void applyResizeMode(int width, int height, float par) {
+        if (playerView == null || width <= 0 || height <= 0) return;
+        int vw = playerView.getWidth();
+        int vh = playerView.getHeight();
+        if (vw <= 0 || vh <= 0) return;
+        float videoAspect = width * (par > 0 ? par : 1f) / height;
+        float screenAspect = (float) vw / vh;
+        playerView.setResizeMode(videoAspect > screenAspect + 0.01f
+                ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                : AspectRatioFrameLayout.RESIZE_MODE_FIT);
     }
 
     @Override

@@ -102,6 +102,7 @@ public class IjkKernel implements PlayerKernel {
         player.setOnVideoSizeChangedListener((mp, width, height, sarNum, sarDen) -> {
             if (ratioFrame != null) {
                 ratioFrame.setAspectRatio(height > 0 ? (float) width / height : 0f);
+                applyResizeMode(width, height);
             }
             if (listener != null) listener.onVideoSizeChanged(width, height);
         });
@@ -137,6 +138,19 @@ public class IjkKernel implements PlayerKernel {
         if (pendingUrl != null) {
             applyDataSource();
         }
+    }
+
+    /** 宽画幅视频铺满屏幕(裁掉少量左右边缘), 窄画幅仍等比显示避免裁掉过多内容 */
+    private void applyResizeMode(int width, int height) {
+        if (ratioFrame == null || width <= 0 || height <= 0) return;
+        int vw = ratioFrame.getWidth();
+        int vh = ratioFrame.getHeight();
+        if (vw <= 0 || vh <= 0) return;
+        float videoAspect = (float) width / height;
+        float screenAspect = (float) vw / vh;
+        ratioFrame.setResizeMode(videoAspect > screenAspect + 0.01f
+                ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
     }
 
     /**
