@@ -882,7 +882,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             int to = Math.min((g + 1) * EPISODE_RANGE_SIZE, total);
             TextView tv = new TextView(this);
             tv.setText(from + "-" + to);
-            TextScaleUtil.apply(tv, 24);
+            TextScaleUtil.applyDimen(tv, R.dimen.sm_text_label);
             tv.setTextColor(getResources().getColor(R.color.sm_text));
             tv.setBackgroundResource(R.drawable.bg_episode_selector);
             tv.setPadding(30, 12, 30, 12);

@@ -3,7 +3,7 @@
 <TextView xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/tvEpisode"
     android:layout_width="match_parent"
-    android:layout_height="60dp"
+    android:layout_height="@dimen/sm_episode_h"
     android:layout_margin="4dp"
     android:background="@drawable/bg_episode_selector"
     android:gravity="center"

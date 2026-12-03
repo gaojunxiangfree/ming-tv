@@ -80,8 +80,8 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         Vod.Episode ep = items.get(global);
         h.tv.setText(ep.name);
         h.tv.setSelected(global == selected);
-        // 动态文字大小: 选集文字随全局缩放
-        TextScaleUtil.apply(h.tv, 26);
+        // 动态文字大小: 按档位资源(手机/平板/电视) + 用户选择的缩放
+        TextScaleUtil.applyDimen(h.tv, R.dimen.sm_text_label);
         h.itemView.setOnClickListener(v -> {
             if (listener != null) listener.onClick(global, ep);
         });

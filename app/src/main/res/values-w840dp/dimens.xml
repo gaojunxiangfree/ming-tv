@@ -14,6 +14,7 @@
     <dimen name="sm_text_clock">34sp</dimen>
     <dimen name="sm_text_epg">24sp</dimen>
     <dimen name="sm_text_search_info">26sp</dimen>
+    <dimen name="sm_episode_h">60dp</dimen>
     <!-- 详情页小窗预览尺寸: 16:9 横向, 大屏占左上区域四分之一以上 -->
     <dimen name="sm_preview_w">500dp</dimen>
     <dimen name="sm_preview_h">281dp</dimen>

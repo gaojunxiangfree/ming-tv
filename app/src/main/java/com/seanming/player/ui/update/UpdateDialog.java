@@ -9,7 +9,9 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 
+import com.seanming.player.R;
 import com.seanming.player.util.PrefUtils;
+import com.seanming.player.util.TextScaleUtil;
 import com.seanming.player.util.UpdateManager;
 
 import java.io.File;
@@ -88,7 +90,7 @@ public class UpdateDialog {
 
         final TextView tvTip = new TextView(act);
         tvTip.setText("正在下载安装包… 0%");
-        tvTip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        TextScaleUtil.applyDimen(tvTip, R.dimen.sm_text_label);
         box.addView(tvTip);
 
         final ProgressBar bar = new ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal);

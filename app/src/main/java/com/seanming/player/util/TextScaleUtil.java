@@ -11,14 +11,18 @@ import com.seanming.player.App;
  */
 public class TextScaleUtil {
 
-    public static float scale() {
-        float s;
+    /** 用户在设置页选择的缩放系数(不含电视档额外加成) */
+    public static float userScale() {
         String v = PrefUtils.get(PrefUtils.K_TEXT_SCALE, "0");
         switch (v) {
-            case "1": s = 1.15f; break;
-            case "2": s = 1.3f; break;
-            default: s = 1.0f;
+            case "1": return 1.15f;
+            case "2": return 1.3f;
+            default: return 1.0f;
         }
+    }
+
+    public static float scale() {
+        float s = userScale();
         // 电视/投影仪档额外加大(投影距离远), 覆盖代码里以基准 sp 创建的视图
         if (App.get() != null && ScreenUtil.deviceTier(App.get()) == ScreenUtil.TIER_TV) {
             s *= 1.15f;
@@ -30,5 +34,15 @@ public class TextScaleUtil {
     public static void apply(TextView tv, float baseSp) {
         if (tv == null) return;
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, baseSp * scale());
+    }
+
+    /**
+     * 用按档位分流的字号资源(手机/平板/电视各不同)设置文字, 只叠加用户在设置页选的缩放.
+     * 资源本身已按档位给足尺寸, 所以不再叠加电视档的额外 15%.
+     */
+    public static void applyDimen(TextView tv, int dimenRes) {
+        if (tv == null) return;
+        float px = tv.getResources().getDimension(dimenRes);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, px * userScale());
     }
 }

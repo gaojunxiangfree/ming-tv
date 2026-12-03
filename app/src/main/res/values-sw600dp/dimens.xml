@@ -4,14 +4,15 @@
   比电视小一档, 比手机大一档: 平板手持距离近, 不需要电视那样的大字号.
 -->
 <resources>
-    <dimen name="sm_text_title">24sp</dimen>
-    <dimen name="sm_text_body">20sp</dimen>
-    <dimen name="sm_text_small">16sp</dimen>
-    <dimen name="sm_text_label">20sp</dimen>
-    <dimen name="sm_text_empty">18sp</dimen>
-    <dimen name="sm_text_clock">24sp</dimen>
-    <dimen name="sm_text_epg">15sp</dimen>
-    <dimen name="sm_text_search_info">16sp</dimen>
+    <dimen name="sm_text_title">21sp</dimen>
+    <dimen name="sm_text_body">16sp</dimen>
+    <dimen name="sm_text_small">13sp</dimen>
+    <dimen name="sm_text_label">17sp</dimen>
+    <dimen name="sm_text_empty">15sp</dimen>
+    <dimen name="sm_text_clock">19sp</dimen>
+    <dimen name="sm_text_epg">13sp</dimen>
+    <dimen name="sm_text_search_info">14sp</dimen>
+    <dimen name="sm_episode_h">54dp</dimen>
     <dimen name="sm_poster_w">130dp</dimen>
     <dimen name="sm_poster_h">190dp</dimen>
     <dimen name="sm_poster_span">12dp</dimen>

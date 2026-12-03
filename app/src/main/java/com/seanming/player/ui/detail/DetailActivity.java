@@ -237,12 +237,12 @@ public class DetailActivity extends AppCompatActivity {
         loadDetail();
     }
 
-    /** 动态文字大小: 按全局缩放系数应用到本页关键文字 */
+    /** 动态文字大小: 按档位资源 + 用户选择的缩放, 手机/平板不会再用电视档的大字号 */
     private void applyTextScale() {
-        TextScaleUtil.apply(tvName, 36);
-        TextScaleUtil.apply(tvMeta, 24);
-        TextScaleUtil.apply(tvContent, 24);
-        TextScaleUtil.apply(tvPreviewHint, 24);
+        TextScaleUtil.applyDimen(tvName, R.dimen.sm_text_title);
+        TextScaleUtil.applyDimen(tvMeta, R.dimen.sm_text_body);
+        TextScaleUtil.applyDimen(tvContent, R.dimen.sm_text_body);
+        TextScaleUtil.applyDimen(tvPreviewHint, R.dimen.sm_text_body);
     }
 
     @Override
@@ -641,7 +641,7 @@ public class DetailActivity extends AppCompatActivity {
         for (String flag : vod.playFlags.keySet()) {
             TextView tv = new TextView(this);
             tv.setText(flag);
-            TextScaleUtil.apply(tv, 24);
+            TextScaleUtil.applyDimen(tv, R.dimen.sm_text_label);
             tv.setTextColor(getResources().getColor(R.color.sm_text));
             tv.setBackgroundResource(R.drawable.bg_button_selector);
             tv.setPadding(30, 12, 30, 12);
@@ -751,7 +751,7 @@ public class DetailActivity extends AppCompatActivity {
             int to = Math.min((g + 1) * EPISODE_RANGE_SIZE, total);
             TextView tv = new TextView(this);
             tv.setText(from + "-" + to);
-            TextScaleUtil.apply(tv, 24);
+            TextScaleUtil.applyDimen(tv, R.dimen.sm_text_label);
             tv.setTextColor(getResources().getColor(R.color.sm_text));
             tv.setBackgroundResource(R.drawable.bg_episode_selector);
             tv.setPadding(30, 12, 30, 12);

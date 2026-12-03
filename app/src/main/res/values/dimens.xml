@@ -18,6 +18,8 @@
     <dimen name="sm_text_epg">12sp</dimen>
     <!-- 搜索页提示信息 -->
     <dimen name="sm_text_search_info">13sp</dimen>
+    <!-- 选集按钮高度: 手机更紧凑, 避免文字小、按钮空 -->
+    <dimen name="sm_episode_h">48dp</dimen>
     <dimen name="sm_poster_w">100dp</dimen>
     <dimen name="sm_poster_h">145dp</dimen>
     <!-- 详情页小窗预览: 16:9 横向, 尺寸约半屏宽(手机上横屏时占左上区域四分之一以上) -->

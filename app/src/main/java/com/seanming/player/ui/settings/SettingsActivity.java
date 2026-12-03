@@ -598,7 +598,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
         // 预览取样文字随缩放即时变化
         if (tvTextScaleSample != null) {
-            TextScaleUtil.apply(tvTextScaleSample, 24);
+            TextScaleUtil.applyDimen(tvTextScaleSample, R.dimen.sm_text_label);
         }
     }
 
