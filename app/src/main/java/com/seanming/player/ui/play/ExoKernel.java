@@ -65,12 +65,23 @@ public class ExoKernel implements PlayerKernel {
         // 创建 ExoPlayer, 使用 OkHttp DataSource 支持自定义 headers 和 UA,
         // 使用 DefaultTrackSelector 支持多码率清晰度切换
         trackSelector = new DefaultTrackSelector(ctx);
+        // 自适应码率优化: 允许不同分辨率/不同编码的轨道之间直接切换(无需等待关键帧),
+        // HLS 多码率源在弱网时可更快降档, 减少卡顿; 音轨声道数按设备能力收敛, 避免不支持的 5.1 导致无声
+        try {
+            trackSelector.setParameters(trackSelector.buildUponParameters()
+                    .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                    .setAllowVideoNonSeamlessAdaptiveness(true)
+                    .setConstrainAudioChannelCountToDeviceCapabilities(true));
+        } catch (Throwable ignored) {}
         dataSourceFactory = new OkHttpDataSource.Factory(OkHttpUtil.mediaClient(ctx))
                 .setUserAgent(OkHttpUtil.UA);
-        // 缓冲策略: 起播只需 1 秒内容(打开更快), 卡顿恢复只需 2 秒;
-        // 缓冲上限放宽到 90 秒, 弱网/CDN 单连接限速时提前多下载, 减少播放中卡顿.
+        // 超时由底层 OkHttp 客户端统一控制(连接 10s / 读 20s, 弱网读超时放宽)
+        // 缓冲策略: 起播只需 0.8 秒内容(打开更快), 卡顿恢复等 3 秒再播(避免刚恢复又断);
+        // 缓冲上限 90 秒, 弱网/CDN 单连接限速时提前多下载, 减少播放中卡顿.
+        // prioritizeTimeOverSizeThresholds: 高码率源按时间而非固定字节数缓冲, 4K 源不再因字节上限提前停止预载.
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(20000, 90000, 1000, 2000)
+                .setBufferDurationsMs(15000, 90000, 800, 3000)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         player = new ExoPlayer.Builder(ctx)
                 .setTrackSelector(trackSelector)
@@ -79,6 +90,10 @@ public class ExoKernel implements PlayerKernel {
                         .setDataSourceFactory(new AdFilterDataSource.Factory(dataSourceFactory)))
                 .build();
         playerView.setPlayer(player);
+        // 拖动进度条时按最近关键帧定位: 不必解码到精确帧, 进度跳转明显更快
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC);
+        // 耳机拔出自动暂停, 避免外放突响
+        player.setHandleAudioBecomingNoisy(true);
         player.setPlayWhenReady(playWhenReady);
         player.addListener(new Player.Listener() {
             @Override

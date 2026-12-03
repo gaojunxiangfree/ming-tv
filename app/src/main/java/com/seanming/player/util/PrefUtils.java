@@ -30,6 +30,8 @@ public class PrefUtils {
     public static final String K_API_SOURCES_SEEDED = "api_sources_seeded";
     /** iOS 版内置搜索源(assets://ios_config.json)是否已并入多源列表 */
     public static final String K_IOS_SOURCE_SEEDED = "ios_source_seeded";
+    /** 1.2.12 新增 TVBox 接口源是否已给老用户补过一次 */
+    public static final String K_EXTRA_API_SEEDED = "extra_api_seeded";
     /** 独立直播源列表(JSON 数组), 与接口源分开配置; 列表内全部生效 */
     public static final String K_LIVE_SOURCES = "live_sources";
     /** 内置直播源是否已一次性并入列表 */

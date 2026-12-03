@@ -78,10 +78,13 @@ public class ApiConfig {
             // 菜妮丝: 原地址已变成 App 下载页, 无可用接口, 直接移除
             {"https://tv.xn--yhqu5zs87a.top", null},
             {"https://tv.菜妮丝.top", null},
+            // 肥猫: 返回的是加密二进制(base64 后非 JSON), 本应用无法解析, 直接移除
+            {"http://xn--z7x900a.net/tv", null},
+            {"http://xn--z7x900a.net", null},
     };
 
     /** 内置源列表版本: 地址有迁移时 +1, 用于给老用户做一次失效地址替换 */
-    private static final int BUILTIN_SOURCE_VERSION = 3;
+    private static final int BUILTIN_SOURCE_VERSION = 4;
     private static final String K_BUILTIN_SOURCE_VERSION = "builtin_source_version";
 
     /** 死链替换: 返回替换后的地址, null 表示该源已废弃需移除, 原样返回表示无需处理 */
@@ -100,11 +103,19 @@ public class ApiConfig {
      * (前者返回防爬 HTML, 后者变成 App 下载页), 已换成官网给出的新地址;
      * 影视仓 tvbox.* / 9280 三代接口站点大多无分类, 已整体下架;
      * 饭太硬为图片伪装接口(见 normalizeConfig), spider 相对地址(./xxx)会按接口地址自动补全.
+     * 2026-12 实测: 肥猫接口已改为加密二进制, 本应用无法解析, 已下架;
+     * 新增 gao 仓库的"叨观荐影"单仓接口(51 个站点, 含 csp_* jar 爬虫), 实测 豆豆 等站点可正常出片.
+     * 0825(2.7MB 大 jar)/0827(站点大面积失效)实测不可用, 未内置.
      */
     private static final String[] BUILTIN_SOURCES = {
             IOS_API_URL,                                                            // 内置聚合源(12 个 CMS 源)
             "https://cdn09022024.gitlink.org.cn/api/v1/repos/xxooo/in/raw/in.bmp",  // 饭太硬(备用地址, 图片伪装)
-            "http://xn--z7x900a.net/tv",                                            // 肥猫
+            "https://raw.githubusercontent.com/gaotianliuyun/gao/master/0826.json",  // TVBox·叨观荐影仓(jar 爬虫/网盘/直播聚合)
+    };
+
+    /** 1.2.12 新增的 TVBox 接口源: 老用户升级后补一次(删除过的不再复活) */
+    private static final String[] EXTRA_API_SOURCES = {
+            "https://raw.githubusercontent.com/gaotianliuyun/gao/master/0826.json",
     };
 
     /**
@@ -480,6 +491,14 @@ public class ApiConfig {
                 PrefUtils.putBool(PrefUtils.K_IOS_SOURCE_SEEDED, true);
                 persistSources();
             }
+            // 1.2.12 新增的 TVBox 接口源对老用户补一次(已在列表中的不重复添加)
+            if (!PrefUtils.getBool(PrefUtils.K_EXTRA_API_SEEDED, false)) {
+                for (String u : EXTRA_API_SOURCES) {
+                    if (!apiSources.contains(u)) apiSources.add(u);
+                }
+                PrefUtils.putBool(PrefUtils.K_EXTRA_API_SEEDED, true);
+                persistSources();
+            }
             // 当前激活地址不在列表时并入, 保证列表里一定能看到"当前"
             String cur = apiUrl;
             if (cur != null && !cur.isEmpty() && !cur.startsWith("assets:")) {
@@ -586,7 +605,7 @@ public class ApiConfig {
                     json = cached;
                 } else {
                     try {
-                        json = OkHttpUtil.get(target);
+                        json = OkHttpUtil.getWithGithubFallback(target);
                         writeConfigCache(target, json);
                     } catch (Throwable netErr) {
                         String stale = preferCache ? readConfigCache(target, 0) : null;
@@ -757,6 +776,12 @@ public class ApiConfig {
             boolean explicitNoChange = o.has("changeable") && o.get("changeable").getAsInt() == 0;
             boolean noApi = site.getApi() == null || site.getApi().isEmpty();
             if (explicitNoChange || noApi) continue;
+            // drpy JS 站点在 TVBox 接口里同样是 type=3, 但 api 指向 .js 文件:
+            // 本应用的 JS 运行时只支持简单脚本, drpy2 无法运行, 直接跳过避免出现打不开的站点
+            if (site.getType() == 3 && site.getApi() != null) {
+                String path = site.getApi().toLowerCase(java.util.Locale.ROOT).split("\\?")[0];
+                if (path.endsWith(".js")) continue;
+            }
             sites.add(site);
         }
 

@@ -178,7 +178,11 @@ public class IjkKernel implements PlayerKernel {
         // 降到 1MB / 1 秒, 对 HLS 的 ts 分片足够判断流信息.
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", 1024 * 1024);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", 1000000);
-        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-buffer-size", 15 * 1024 * 1024);
+        // 缓冲上限 30MB: 15MB 在高码率 1080p/4K 源上很快耗尽, 预载不足会频繁卡顿;
+        // 网络读超时 15 秒: CDN 卡死时让 ffmpeg 主动断开并重连, 而不是无限期停在缓冲中
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-buffer-size", 30 * 1024 * 1024);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "rw_timeout", 15000000);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "timeout", 15000000);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles", 0);
         // SDL_FCC_RV32 = 842225234
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "overlay-format", 842225234L);

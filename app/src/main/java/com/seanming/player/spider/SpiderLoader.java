@@ -67,7 +67,7 @@ public class SpiderLoader {
 
         if (!isJarValid(dexFile)) {
             // 先写临时文件再改名, 保证缓存里的 jar 永远是完整的
-            byte[] data = OkHttpUtil.getBytes(jarUrl);
+            byte[] data = OkHttpUtil.getBytesWithGithubFallback(jarUrl);
             File tmp = new File(jarDir, "spider.jar.tmp");
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(data);
