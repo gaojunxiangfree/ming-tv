@@ -91,6 +91,10 @@ public class DetailActivity extends AppCompatActivity {
     private int previewGen;
     /** 正在打开全屏页: 防止连点小窗重复 startActivity */
     private boolean openingFullscreen;
+    /** 全屏页是否仍在前台(打开到返回之间): 这段时间内绝不创建/恢复小窗播放器 */
+    private boolean fullscreenActive;
+    /** 打开全屏页的请求码: 返回时在 onActivityResult 里重建小窗并续播 */
+    private static final int REQ_PLAY = 1001;
     /** 页面是否在前台: 小窗只在前台出声, 后台/全屏期间绝不起播(否则与全屏叠音) */
     private boolean foreground = true;
     /** 小窗已就绪但当时不在前台, 等回到前台再起播 */
@@ -259,41 +263,31 @@ public class DetailActivity extends AppCompatActivity {
             }
             previewKernel.pause();
         }
-        // 全屏播放期间持续把小窗定位到全屏最新位置(保持暂停),
-        // 让 Exo 提前缓冲该位置的分片; 返回时直接 play 即可, 无需再等 seek 缓冲
-        if (previewWasPlaying || previewPendingPlay) previewSyncHandler.post(previewSyncRunnable);
+        // 全屏播放期间小窗已被释放, 不再做后台定位预缓冲
+        if (!fullscreenActive && (previewWasPlaying || previewPendingPlay)) {
+            previewSyncHandler.post(previewSyncRunnable);
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         foreground = true;
-        openingFullscreen = false;
         previewSyncHandler.removeCallbacks(previewSyncRunnable);
-        // 全屏里可能切到了别的集: 小窗要跟着切, 否则返回后小窗还在播旧集,
-        // 再点「播放」会从小窗位置续上错误的集
-        int playedIndex = PlayActivity.lastPlayIndex;
-        long playedPos = PlayActivity.lastPlayPosition;
-        PlayActivity.lastPlayIndex = -1;
-        if (playedIndex >= 0 && playedIndex != previewEpisodeIndex && !currentEpisodes.isEmpty()) {
-            PlayActivity.lastPlayPosition = 0;
-            currentEpisodeIndex = Math.min(playedIndex, currentEpisodes.size() - 1);
-            if (episodeAdapter != null) episodeAdapter.setSelected(currentEpisodeIndex);
-            previewWasPlaying = false;
-            previewPendingPlay = false;
-            previewPausePos = playedPos;
-            startPreview(currentEpisodeIndex, Math.max(0, playedPos));
-            return;
+        // 异常兜底: 全屏页已销毁却没有回到 onActivityResult(如被系统回收), 解除锁定,
+        // 否则小窗再也起不来、点播放也会被防连点拦住
+        if (fullscreenActive && !PlayActivity.alive) {
+            fullscreenActive = false;
+            openingFullscreen = false;
         }
-        // 返回详情页(从全屏/后台): 小窗自动续播。优先接着全屏结束位置, 否则用小窗暂停时位置
+        // 全屏播放页还在前台(或正在返回): 绝不能启动小窗, 否则两路声音重叠
+        if (fullscreenActive || openingFullscreen) return;
+        // 从后台切回详情页: 小窗续播。全屏页返回走 onActivityResult, 这里不处理
         if ((previewWasPlaying || previewPendingPlay) && previewKernel != null) {
             boolean wasPlaying = previewWasPlaying;
             previewWasPlaying = false;
             previewPendingPlay = false;
-            long target = (PlayActivity.lastPlayPosition > 0)
-                    ? PlayActivity.lastPlayPosition : previewPausePos;
-            // 全屏位置只用一次, 避免后续切后台误跳到旧位置
-            PlayActivity.lastPlayPosition = 0;
+            long target = previewPausePos;
             // seek 会触发重新缓冲导致卡顿: 目标位置与当前接近(<3s)时直接续播, 更流畅
             if (target > 0) {
                 long cur = previewKernel.getPosition();
@@ -305,6 +299,37 @@ public class DetailActivity extends AppCompatActivity {
             android.util.Log.i("DetailActivity", "preview resume: wasPlaying=" + wasPlaying
                     + " target=" + target + " cur=" + previewKernel.getPosition());
         }
+    }
+
+    /**
+     * 全屏播放页返回: 用全新的小窗播放器在"全屏结束位置"续播.
+     * 进入全屏前小窗已被完全释放, 所以不会出现两个播放器同时出声.
+     */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PLAY) return;
+        fullscreenActive = false;
+        openingFullscreen = false;
+        // 焦点先落到固定按钮上, 再重建小窗/刷新选集:
+        // 避免 ScrollView 仍持有已回收的列表项焦点, 在布局变化时崩溃
+        View playBtn = findViewById(R.id.btnPlay);
+        if (playBtn != null) playBtn.requestFocus();
+        int playedIndex = PlayActivity.lastPlayIndex;
+        long playedPos = PlayActivity.lastPlayPosition;
+        PlayActivity.lastPlayIndex = -1;
+        PlayActivity.lastPlayPosition = 0;
+        if (currentEpisodes == null || currentEpisodes.isEmpty()) return;
+        int target = playedIndex >= 0 ? Math.min(playedIndex, currentEpisodes.size() - 1)
+                : Math.max(0, currentEpisodeIndex);
+        currentEpisodeIndex = target;
+        if (episodeAdapter != null) episodeAdapter.setSelected(target);
+        previewWasPlaying = false;
+        previewPendingPlay = false;
+        previewPausePos = Math.max(0, playedPos);
+        android.util.Log.i("DetailActivity", "return from player: index=" + target + " pos=" + playedPos);
+        // 全新创建小窗: 旧实例已在进入全屏时释放, 这里只会有一个播放器
+        startPreview(target, Math.max(0, playedPos));
     }
 
     @Override
@@ -373,6 +398,8 @@ public class DetailActivity extends AppCompatActivity {
             ThreadUtils.main(() -> {
                 if (gen != previewGen) return;
                 if (previewFrame == null || isFinishing()) return;
+                // 全屏页已经接管播放: 绝不能再建小窗, 否则会和全屏同时出声
+                if (openingFullscreen || fullscreenActive) return;
                 tvPreviewHint.setVisibility(View.GONE);
                 if (previewKernel != null) {
                     previewKernel.release();
@@ -385,9 +412,11 @@ public class DetailActivity extends AppCompatActivity {
                 previewKernel.init(DetailActivity.this, previewFrame);
                 attachPreviewListener();
                 previewKernel.setDataSource(fUrl, fHeaders, startPos);
+                android.util.Log.i("DetailActivity", "preview create: index=" + safeIndex
+                        + " start=" + startPos + " gen=" + gen);
                 // 只在页面前台起播: 解析是异步的, 期间可能已经点开全屏,
                 // 这时起播会和全屏抢声道(表现为两路声音重叠)
-                if (foreground) {
+                if (foreground && !openingFullscreen && !fullscreenActive) {
                     previewKernel.play();
                 } else {
                     // IJK 的 playWhenReady 默认是 true, 必须显式 pause 才能真正静音
@@ -413,6 +442,8 @@ public class DetailActivity extends AppCompatActivity {
             @Override public void onError(String message) {
                 // 已被新内核替换: 旧实例的回调直接忽略, 否则会多起一个播放器
                 if (previewKernel != self) return;
+                // 已进入全屏: 不再创建回退播放器
+                if (openingFullscreen || fullscreenActive) return;
                 if (previewFellBack || previewUrl == null || previewFrame == null) return;
                 previewFellBack = true;
                 long pos = previewKernel != null ? previewKernel.getPosition() : 0;
@@ -425,7 +456,7 @@ public class DetailActivity extends AppCompatActivity {
                 previewKernel.init(DetailActivity.this, previewFrame);
                 attachPreviewListener();
                 previewKernel.setDataSource(previewUrl, previewHeaders, pos);
-                if (foreground) {
+                if (foreground && !openingFullscreen && !fullscreenActive) {
                     previewKernel.play();
                 } else {
                     previewKernel.pause();   // IJK 默认 playWhenReady=true, 必须 pause 才不出声
@@ -824,15 +855,23 @@ public class DetailActivity extends AppCompatActivity {
         // 幂等: 防止连点(遥控器/触摸)重复打开全屏页, 造成两个播放器同时出声
         if (openingFullscreen) return;
         openingFullscreen = true;
-        // 立刻暂停小窗(不能等 onPause): 全屏页起播后小窗若还在缓冲/播放, 声音会重叠
+        fullscreenActive = true;
+        // 关键: 进入全屏前彻底释放小窗播放器(不是仅暂停).
+        // 只 pause 的话, 解析回调晚到的旧小窗/回退内核仍可能起播, 与全屏叠成两路声音;
+        // 释放后由 onActivityResult 用新实例在结束位置重建, 全程只有一个播放器.
+        previewGen++;                    // 作废还在路上的小窗解析请求
         if (previewKernel != null) {
             if (!previewWasPlaying) {
                 previewWasPlaying = previewKernel.isPlaying();
                 long pos = previewKernel.getPosition();
                 if (pos > 0) previewPausePos = pos;
             }
-            previewKernel.pause();
+            previewKernel.release();
+            previewKernel = null;
         }
+        previewStarted = false;
+        previewPendingPlay = false;
+        android.util.Log.i("DetailActivity", "enter fullscreen: release preview, index=" + index);
         Intent i = new Intent(this, PlayActivity.class);
         i.putExtra("vod", vod);
         // siteKey 是 transient 字段, Intent 序列化 vod 时会丢失,
@@ -847,7 +886,14 @@ public class DetailActivity extends AppCompatActivity {
         // 全屏可能还没开始播放就返回: 先记下本次选的集, 返回详情页时小窗据此切集
         PlayActivity.lastPlayIndex = index;
         PlayActivity.lastPlayPosition = 0;
-        startActivity(i);
+        // 把焦点先移回固定的"播放"按钮: 若焦点停在选集列表项上, 进入/返回全屏时
+        // 列表项被回收会让 ScrollView 持有失效焦点, 在窗口尺寸变化时触发
+        // "parameter must be a descendant of this view" 崩溃
+        View playBtn = findViewById(R.id.btnPlay);
+        if (playBtn != null) playBtn.requestFocus();
+        // 用 forResult 打开: 返回时在 onActivityResult 里重建小窗, 避免 onResume 与
+        // 全屏页生命周期交错导致重复起播
+        startActivityForResult(i, REQ_PLAY);
     }
 
     private void refreshFavorite() {

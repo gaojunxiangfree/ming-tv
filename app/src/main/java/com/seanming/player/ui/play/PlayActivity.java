@@ -55,6 +55,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     public static long lastPlayPosition = 0;
     /** 全屏最后播放的集下标; -1 表示未知. 返回详情页时小窗据此切到同一集. */
     public static int lastPlayIndex = -1;
+    /** 全屏播放页是否存活: 详情页用它兜底判断"是否是异常返回", 避免小窗被永久锁死 */
+    public static volatile boolean alive;
 
     private FrameLayout playerContainer;
     private PlayerKernel kernel;
@@ -235,6 +237,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_play);
+        alive = true;
         if (needImmersiveFullscreen()) enterImmersiveFullscreen();
         ScreenUtil.applyTvTextSizes(findViewById(android.R.id.content));
 
@@ -1825,6 +1828,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        alive = false;
         hideHandler.removeCallbacks(hideRunnable);
         hideHandler.removeCallbacks(hideGestureRunnable);
         if (kernel != null) kernel.release();

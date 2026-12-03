@@ -51,6 +51,10 @@ public class ExoKernel implements PlayerKernel {
     private Quality currentQuality;
     private String currentUrl;
     private OkHttpDataSource.Factory dataSourceFactory;
+    /** 最近一次视频尺寸: 视图尚未完成布局时先记下, 布局完成后重新计算画面模式 */
+    private int lastVideoW;
+    private int lastVideoH;
+    private float lastVideoPar = 1f;
 
     @Override
     public void init(Context ctx, ViewGroup container) {
@@ -61,6 +65,14 @@ public class ExoKernel implements PlayerKernel {
         playerView.setUseController(false);
         container.removeAllViews();
         container.addView(playerView);
+        // 视频尺寸回调往往早于 PlayerView 完成布局(此时宽高为 0, 无法算出该用 FIT 还是 ZOOM),
+        // 必须在布局变化后重算一次, 否则平板/非 16:9 屏幕上会一直停在默认 FIT, 底部留出大片黑边
+        playerView.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                              oldLeft, oldTop, oldRight, oldBottom) -> {
+            if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                applyResizeMode(lastVideoW, lastVideoH, lastVideoPar);
+            }
+        });
 
         // 创建 ExoPlayer, 使用 OkHttp DataSource 支持自定义 headers 和 UA,
         // 使用 DefaultTrackSelector 支持多码率清晰度切换
@@ -172,6 +184,9 @@ public class ExoKernel implements PlayerKernel {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     currentQuality = new Quality(labelFor(videoSize.width, videoSize.height),
                             videoSize.width, videoSize.height);
+                    lastVideoW = videoSize.width;
+                    lastVideoH = videoSize.height;
+                    lastVideoPar = videoSize.pixelWidthHeightRatio;
                     android.util.Log.i("ExoKernel", "onVideoSizeChanged " + videoSize.width + "x" + videoSize.height);
                     applyResizeMode(videoSize.width, videoSize.height,
                             videoSize.pixelWidthHeightRatio);

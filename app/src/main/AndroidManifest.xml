@@ -56,7 +56,7 @@
             android:windowSoftInputMode="adjustPan"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|screenLayout|orientation" />
         <activity android:name=".ui.play.PlayActivity"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|screenLayout|orientation" />
         <activity android:name=".ui.live.LiveActivity"
             android:exported="false"

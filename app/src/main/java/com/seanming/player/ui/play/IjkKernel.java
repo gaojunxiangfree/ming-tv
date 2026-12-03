@@ -29,11 +29,13 @@ public class IjkKernel implements PlayerKernel {
     private boolean prepared = false;
     private boolean playWhenReady = true;
     private String pendingUrl;
-    private Map<String, String> pendingHeaders;
-    /** 从请求头里摘出的 UA, 单独走 ffmpeg 的 user_agent 选项下发(影视仓同款做法) */
+    private Map<String, String> pendingHeaders;    /** 从请求头里摘出的 UA, 单独走 ffmpeg 的 user_agent 选项下发(影视仓同款做法) */
     private String pendingUserAgent;
     private long pendingStartMs;
     private float pendingSpeed = 1.0f;
+    /** 最近一次视频尺寸: 布局完成前回调时先记下, 布局后重算画面模式 */
+    private int lastVideoW;
+    private int lastVideoH;
 
     /** 硬解: 1, 软解: 0, 由构造传入 */
     private final boolean hardwareDecode;
@@ -59,6 +61,14 @@ public class IjkKernel implements PlayerKernel {
         ratioFrame.addView(surfaceView);
         container.removeAllViews();
         container.addView(ratioFrame);
+        // 视频尺寸回调可能早于视图布局完成, 此时拿不到容器宽高无法判断 FIT/ZOOM,
+        // 布局完成后补算一次, 避免平板等非 16:9 屏幕一直留黑边
+        ratioFrame.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                              oldLeft, oldTop, oldRight, oldBottom) -> {
+            if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                applyResizeMode(lastVideoW, lastVideoH);
+            }
+        });
         surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
             public void surfaceCreated(SurfaceHolder holder) {
@@ -100,6 +110,8 @@ public class IjkKernel implements PlayerKernel {
         });
         // 视频尺寸变化: 同步给等比容器, 保证画面按原始比例显示(不变形)
         player.setOnVideoSizeChangedListener((mp, width, height, sarNum, sarDen) -> {
+            lastVideoW = width;
+            lastVideoH = height;
             if (ratioFrame != null) {
                 ratioFrame.setAspectRatio(height > 0 ? (float) width / height : 0f);
                 applyResizeMode(width, height);
