@@ -123,7 +123,16 @@ public class ApiConfig {
      * 2026-10 实测: 综合直播/aptv/iptv-org 为央视/卫视电视直播(综合直播带EPG);
      * 虎牙/斗鱼一起看 为简片系(sub.ottiptv.cc, 走 jsdelivr 分发, 稳定性好)的互动直播间.
      */
+    /**
+     * 内置央视频道源(assets 内置文本, 不依赖任何外部站点).
+     * 公开直播列表里的央视地址大量失效(aptv/live.264788 等实测 404/403),
+     * 这里直接内置实测可播的 IPTV 直连节点, 每个频道带 3 条线路,
+     * 播放失败时直播页会自动换下一条线路.
+     */
+    public static final String CCTV_LIVE_ASSET = "assets://live_cctv.txt";
+
     private static final String[] PRESET_LIVE_SOURCES = {
+            CCTV_LIVE_ASSET,                                                        // 内置央视频道(直连节点, 每频道3条线路自动回退)
             "http://193.123.86.190:14888/TV/iptv.php",                              // 饭太硬·综合直播(222频道, 央视/卫视, 带EPG)
             "https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u", // aptv(120频道, 含央视/卫视)
             "https://iptv-org.github.io/iptv/countries/cn.m3u",                     // iptv-org 国内源(145频道)
@@ -137,6 +146,11 @@ public class ApiConfig {
     private static final String[] EXTRA_LIVE_SOURCES = {
             "https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",
             "https://raw.githubusercontent.com/wwb521/live/main/tv.m3u",
+    };
+
+    /** 1.2.14 新增的内置央视源: 老用户升级后补一次(删除过的不再复活) */
+    private static final String[] EXTRA_LIVE_SOURCES_1214 = {
+            CCTV_LIVE_ASSET,
     };
 
     /** 兜底直播源: 配置的直播源全部解析失败时才启用, 保证直播页不为空 */
@@ -255,6 +269,16 @@ public class ApiConfig {
                 PrefUtils.putBool(PrefUtils.K_LIVE_EXTRA_SEEDED, true);
                 persistLiveSources();
             }
+            // 内置央视源对老用户补一次: 插到最前面, 直播页第一个分组就是央视
+            if (!PrefUtils.getBool(PrefUtils.K_LIVE_CCTV_SEEDED, false)) {
+                for (int i = EXTRA_LIVE_SOURCES_1214.length - 1; i >= 0; i--) {
+                    String u = EXTRA_LIVE_SOURCES_1214[i];
+                    liveSources.remove(u);
+                    liveSources.add(0, u);
+                }
+                PrefUtils.putBool(PrefUtils.K_LIVE_CCTV_SEEDED, true);
+                persistLiveSources();
+            }
         }
         return liveSources;
     }
@@ -362,6 +386,10 @@ public class ApiConfig {
 
     private static M3uParser.Result parseLiveSafe(String url, Map<String, String> hdrs) {
         try {
+            // 内置直播源(assets://): 直接读安装包内文本解析, 不走网络
+            if (url != null && url.startsWith("assets://")) {
+                return M3uParser.parseSource(readAsset(url.substring("assets://".length())));
+            }
             return M3uParser.parseFromUrl(url, hdrs);
         } catch (Throwable t) {
             android.util.Log.w("ApiConfig", "live source failed: " + url + " : " + t);

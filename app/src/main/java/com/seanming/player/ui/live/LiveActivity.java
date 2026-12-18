@@ -131,6 +131,28 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         }
     };
 
+    /**
+     * 起播看门狗: 12 秒还没出画面就换本频道的下一条线路, 线路用完就自动跳台.
+     * 公开直播源里"地址能连通但拉不到流"的频道很多(表现为黑屏/一直转圈),
+     * 只依赖播放器报错是不够的, 必须超时兜底.
+     */
+    private final Runnable stallWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (player == null || multiMode) return;
+            if (player.getPlaybackState() == Player.STATE_READY) return;
+            if (ijkActive) return;
+            LiveChannel ch = currentChannelObj();
+            Log.w(TAG, "起播超时, 尝试备用线路: " + (ch == null ? "null" : ch.name));
+            if (ch != null && ch.urlIndex + 1 < ch.urls.size()) {
+                ch.urlIndex++;
+                playChannel(ch);
+                return;
+            }
+            autoSkip();
+        }
+    };
+
     /** EPG 异步加载完成后的一次性补偿刷新 */
     private final Runnable epgRefreshOnce = this::refreshEpg;
 
@@ -338,6 +360,9 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         hdrs.put("User-Agent", ua);
         httpFactory.setDefaultRequestProperties(hdrs);
         playMedia(url);
+        // 起播超时兜底: 12 秒内没到 READY 就换本频道下一条线路
+        handler.removeCallbacks(stallWatchdog);
+        handler.postDelayed(stallWatchdog, 12_000L);
     }
 
     private void refreshEpg() {
@@ -617,6 +642,7 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
             @Override
             public void onPlayerError(PlaybackException error) {
                 Log.w(TAG, "play error: " + error.getErrorCodeName());
+                handler.removeCallbacks(stallWatchdog);
                 // 一起看/斗鱼等分组为 FLV 流, Media3 不支持 FLV;
                 // 先尝试 IJK(FFmpeg) 兜底, IJK 也失败才自动跳台
                 if (!multiMode && !ijkFallback && tryIjkFallback()) return;
@@ -625,8 +651,11 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
 
             @Override
             public void onPlaybackStateChanged(int state) {
-                // 出画面即认为该频道可用, 重置跳台计数
-                if (state == Player.STATE_READY) autoSkipCount = 0;
+                // 出画面即认为该频道可用, 重置跳台计数并取消超时兜底
+                if (state == Player.STATE_READY) {
+                    autoSkipCount = 0;
+                    handler.removeCallbacks(stallWatchdog);
+                }
             }
         });
         playerView.setPlayer(player);

@@ -255,8 +255,10 @@ public class SettingsActivity extends AppCompatActivity {
             for (final String url : sources) {
                 TextView tv = (TextView) LayoutInflater.from(this)
                         .inflate(R.layout.item_tab, liveSourcesContainer, false);
-                // 单行横排: 省去协议前缀压缩宽度
-                tv.setText(url.replaceFirst("^https?://", ""));
+                // 单行横排: 省去协议前缀压缩宽度; 内置源显示为可读名称
+                tv.setText(url.startsWith("assets://")
+                        ? "内置央视频道(15 个频道, 每频道 3 条线路)"
+                        : url.replaceFirst("^https?://", ""));
                 addFocus(tv);
                 tv.setOnLongClickListener(v -> {
                     ApiConfig.get().removeLiveSource(url);

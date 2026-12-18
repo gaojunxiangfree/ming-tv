@@ -71,6 +71,17 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     /** 重建内核前的播放状态: 原来在播则恢复播放(暂停状态保持不变) */
     private boolean pendingPlaying;
     private boolean kernelFellBack = false;
+    /** 本次播放已尝试过的线路(flag): 播放失败/长时间卡顿时按需换线, 不来回跳 */
+    private final java.util.Set<String> triedFlags = new java.util.HashSet<>();
+    /** 连续缓冲 15 秒仍未起播则自动换线路(由缓冲状态回调投递) */
+    private final Runnable stallRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (kernel == null) return;
+            posHandler.removeCallbacks(this);
+            switchToNextLine("当前线路太慢，已自动切换线路");
+        }
+    };
     private Vod vod;
     private Site site;
     private String flag;
@@ -273,6 +284,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         }
         episodes = vod.playFlags.get(flag);
         if (episodes == null || episodes.isEmpty()) { finish(); return; }
+        // 记录初始线路: 自动换线时不再跳回已失败的那条
+        triedFlags.add(flag);
 
         playerContainer = findViewById(R.id.playerContainer);
         tvTitle = findViewById(R.id.tvTitle);
@@ -570,6 +583,15 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                         finish();
                     }
                 }
+                // 卡顿监控: 连续缓冲超过 15 秒说明该线路太慢(源端限速/CDN 拥塞),
+                // 自动换一条线路重试, 避免用户对着转圈干等.
+                // 注意状态回调只在变化时触发, 所以用延时任务判断"一直没缓过来".
+                if (state == PlayerKernel.STATE_BUFFERING) {
+                    posHandler.removeCallbacks(stallRunnable);
+                    posHandler.postDelayed(stallRunnable, 15000);
+                } else {
+                    posHandler.removeCallbacks(stallRunnable);
+                }
                 // 卡顿缓冲时屏幕中央显示加载动画 + 当前网速, 就绪/结束后隐藏
                 if (state == PlayerKernel.STATE_BUFFERING) {
                     showLoading();
@@ -597,6 +619,9 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                     switchKernel();
                     return;
                 }
+                // 两个内核都播不了: 同一部片的其它线路先顶上(很多采集站有多条线路,
+                // 单条线路挂掉时不该让用户自己去选集面板里试)
+                if (switchToNextLine("当前线路无法播放，已自动切换线路")) return;
                 Toast.makeText(PlayActivity.this, "播放失败: " + message, Toast.LENGTH_LONG).show();
             }
 
@@ -634,6 +659,49 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         currentKernel = toIjk ? PrefUtils.PLAYER_IJK : PrefUtils.PLAYER_EXO;
         rebuildKernel();
         Toast.makeText(this, "已切换到" + (toIjk ? "IJK" : "Exo") + "内核重试", Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * 自动换线路: 换到该片还没试过的下一条线路, 保持当前集序号续播.
+     *
+     * <p>采集站普遍提供 2~5 条线路, 且单条线路随时可能挂掉或限速;
+     * 以前遇到这种情况只会弹"播放失败", 要用户自己进选集面板一条条试.
+     * 现在失败/长时间卡顿会自动换线, 全部线路都试过才提示失败.
+     *
+     * @param reason 换线提示文案
+     * @return 是否成功换到新线路
+     */
+    private boolean switchToNextLine(String reason) {
+        if (vod == null || vod.playFlags == null || vod.playFlags.size() <= 1) return false;
+        // 只换到"直链可播"的线路(m3u8/mp4 等).
+        // 苹果CMS 常见的 share/xxx、/play/xxx 是网页播放页, 播放器解不了,
+        // 换过去只会从"卡"变成"直接黑屏报错", 不如留在原线路继续缓冲.
+        for (Map.Entry<String, List<Vod.Episode>> e : vod.playFlags.entrySet()) {
+            String f = e.getKey();
+            if (triedFlags.contains(f)) continue;
+            List<Vod.Episode> eps = e.getValue();
+            if (eps == null || eps.isEmpty()) continue;
+            if (!isDirectUrl(eps.get(0).url)) continue;
+            triedFlags.add(f);
+            flag = f;
+            episodes = eps;
+            // 新线路集数可能更少: 序号夹到有效范围
+            if (index >= episodes.size()) index = episodes.size() - 1;
+            if (index < 0) index = 0;
+            kernelFellBack = false;
+            posHandler.removeCallbacks(stallRunnable);
+            // 选集面板与页码范围按新线路重建
+            if (episodeAdapter != null) {
+                // 适配器持有的是选集数据副本, 换线后必须一起替换, 否则点选集还会播旧线路
+                episodeAdapter.submit(episodes, index);
+                buildEpisodeRangeRow();
+                selectEpisodeRange(index / EPISODE_RANGE_SIZE);
+            }
+            Toast.makeText(this, reason + ": " + f, Toast.LENGTH_SHORT).show();
+            playCurrent();
+            return true;
+        }
+        return false;
     }
 
     /** 播放页「内核」按钮: 持久化切换 Exo <-> IJK 并重放 */

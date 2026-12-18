@@ -7,6 +7,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.14 2026-12-18  根治卡顿与直播无法播放: DNS 改系统优先(去掉 DoH 阻塞), 播放失败/长时间卡顿自动换线路,
+//                     清理 3 个失效采集源并按实测速度重排, 新增内置央视频道源(CCTV1-15, 每频道 3 条实测线路)
 //  1.2.13 2026-12-03  修复平板播放底部黑边(画面模式布局后重算), 彻底解决小窗/全屏重复播放串音
 //  1.2.12 2026-12-03  优化播放流畅度(Exo自适应码率/缓冲/超时, IJK缓冲与断线重连), 新增TVBox单仓接口源并下架失效肥猫源
 //  1.2.11 2026-12-03  优化所有源访问速度(DNS缓存/连接池/响应缓存/配置本地缓存/首页预取), 新增极速/360/速播采集源与2个直播源
@@ -32,8 +34,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10213
-def appVersionName = '1.2.13'
+def appVersionCode = 10214
+def appVersionName = '1.2.14'
 def apkBaseName = 'ming-tv'
 
 android {
