@@ -29,8 +29,8 @@ import okhttp3.dnsoverhttps.DnsOverHttps;
  *
  * 重要: 早期版本"先 DoH 再系统 DNS", 当 DoH 被运营商阻断时,
  * 每个新域名都要先等满 3 秒连接超时(两台 DoH 服务器就是 6 秒)才回退,
- * 表现为"打开任何源都要先卡几秒". 现在系统 DNS 走快路径,
- * DoH 延迟 250ms 才发起(系统 DNS 已返回就取消, 不发请求), 两者都不拖慢首屏.
+ * 表现为"打开任何源都要先卡几秒". 现在系统 DNS 与 DoH 并行取结果,
+ * DoH 最多等 0.7 秒, 然后把可信结果排在前面合并返回.
  */
 public class SafeDns implements Dns {
 
@@ -46,10 +46,10 @@ public class SafeDns implements Dns {
     private static final long NEGATIVE_TTL_MS = 60_000L;
     private static final int MAX_ENTRIES = 256;
 
-    /** DoH 让位时间: 系统 DNS 在此时限内返回就不发 DoH 请求, 避免无谓的额外流量 */
-    private static final long DOH_HEAD_START_MS = 250L;
     /** DoH 单台服务器的整体超时 */
     private static final long DOH_CALL_TIMEOUT_MS = 2500L;
+    /** 等待 DoH 结果的预算: 超出就直接用系统 DNS 结果, 不拖慢首屏 */
+    private static final long DOH_WAIT_MS = 700L;
 
     private static final class CacheEntry {
         /** null 表示解析失败(负缓存) */
@@ -106,48 +106,49 @@ public class SafeDns implements Dns {
             if (cached.addrs == null) throw new UnknownHostException(hostname);
             return cached.addrs;
         }
-        // DoH 只作备份: 先挂起一个延迟任务, 系统 DNS 正常返回时立即取消(不会发出请求)
+        // 两路并行: 系统 DNS 快但可能被运营商污染, DoH 慢但结果可信
         Future<List<InetAddress>> dohFuture = null;
         try {
             dohFuture = dohExecutor.submit(() -> dohLookup(hostname));
         } catch (Throwable ignored) {}
 
-        // 1. 系统 DNS 快路径
+        List<InetAddress> sys = null;
         try {
-            List<InetAddress> sys = preferV4(fallback.lookup(hostname));
-            if (!sys.isEmpty()) {
-                cache.put(hostname, new CacheEntry(sys, now + TTL_MS));
-                if (dohFuture != null) dohFuture.cancel(true);
-                return sys;
-            }
+            List<InetAddress> v = preferV4(fallback.lookup(hostname));
+            if (!v.isEmpty()) sys = v;
         } catch (UnknownHostException ignored) {
-            // 系统解析失败或被劫持成空结果: 继续等 DoH
         }
 
-        // 2. 系统 DNS 不可用: 用 DoH 结果
+        List<InetAddress> doh = null;
         if (dohFuture != null) {
             try {
-                List<InetAddress> doh = dohFuture.get(DOH_CALL_TIMEOUT_MS * 2, TimeUnit.MILLISECONDS);
-                if (doh != null && !doh.isEmpty()) {
-                    cache.put(hostname, new CacheEntry(doh, now + TTL_MS));
-                    return doh;
-                }
+                List<InetAddress> v = dohFuture.get(DOH_WAIT_MS, TimeUnit.MILLISECONDS);
+                if (v != null && !v.isEmpty()) doh = v;
             } catch (Throwable ignored) {
-            } finally {
-                dohFuture.cancel(true);
+                // 超时/失败: 不等了, 用系统结果; DoH 任务留它跑完不阻塞调用
             }
+        }
+
+        // 合并结果, DoH 在前.
+        // 依据: 网络运营商对影视域名普遍做 DNS 劫持, 系统 DNS 常返回 104.244.x / 128.242.x
+        // 这类完全无关的 IP(实测 360zy.com 被指向 222.167.34.24, 只有 18KB/s,
+        // 而 DoH 给出的真实地址有 355KB/s). 把可信结果排在前面, 播放器直接连对地址;
+        // 万一 DoH 结果不可达, OkHttp 会按序自动换下一个候选 IP, 系统结果兜底.
+        List<InetAddress> merged = new ArrayList<>();
+        if (doh != null) merged.addAll(doh);
+        if (sys != null) {
+            for (InetAddress a : sys) if (!merged.contains(a)) merged.add(a);
+        }
+        if (!merged.isEmpty()) {
+            cache.put(hostname, new CacheEntry(merged, now + TTL_MS));
+            return merged;
         }
         cache.put(hostname, new CacheEntry(null, now + NEGATIVE_TTL_MS));
         throw new UnknownHostException(hostname);
     }
 
-    /** 后台 DoH 解析: 先等一小段时间给系统 DNS 让位, 再依次尝试各 DoH 服务器 */
+    /** 后台 DoH 解析: 依次尝试各 DoH 服务器 */
     private List<InetAddress> dohLookup(String hostname) {
-        try {
-            Thread.sleep(DOH_HEAD_START_MS);
-        } catch (InterruptedException e) {
-            return Collections.emptyList();
-        }
         for (DnsOverHttps doh : dohList) {
             if (Thread.currentThread().isInterrupted()) return Collections.emptyList();
             try {

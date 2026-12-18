@@ -7,6 +7,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.16 2026-12-18  修复运营商 DNS 劫持(系统与 DoH 结果合并, 可信地址优先):
+//                     实测 360资源 从被劫持的 18KB/s 恢复到 1464KB/s; 按实测速度重排/精简内置源
 //  1.2.15 2026-12-18  扩充可用源: 新增饭太硬官方新地址(.net/.art)与集结TVBox影视源合集(192 站点),
 //                     内置采集源增补速播备用/天悦, 直播新增芒果歌手直播与B站直播
 //  1.2.14 2026-12-18  根治卡顿与直播无法播放: DNS 改系统优先(去掉 DoH 阻塞), 播放失败/长时间卡顿自动换线路,
@@ -36,8 +38,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10215
-def appVersionName = '1.2.15'
+def appVersionCode = 10216
+def appVersionName = '1.2.16'
 def apkBaseName = 'ming-tv'
 
 android {
