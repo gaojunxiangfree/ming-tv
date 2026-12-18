@@ -53,8 +53,26 @@ public class SpiderLoader {
         }
     }
 
-    /** 串行执行的加载主体: 保证共用 jar 的下载与解包只发生一次且完整 */
-    private static Spider loadJarLocked(Context ctx, Site site, String jarUrl) throws Exception {
+    /**
+     * 预热: 提前把 jar 下载并解包到缓存目录.
+     * 切到饭太硬/集结这类 jar 接口时, 首次点开站点原本要等下载(实测 1.4MB)+解包 .so,
+     * 预先后台做完后用户点站点就是秒开; 失败不影响正常使用(真正加载时会重试).
+     */
+    public static void preload(Context ctx, String jarUrl) {
+        if (jarUrl == null || jarUrl.isEmpty()) return;
+        String url = stripMd5Suffix(jarUrl);
+        synchronized (LOAD_LOCK) {
+            try {
+                ensureJarReady(ctx, url);
+                android.util.Log.i("SpiderLoader", "jar preloaded: " + url);
+            } catch (Throwable t) {
+                android.util.Log.w("SpiderLoader", "jar preload failed: " + t.getMessage());
+            }
+        }
+    }
+
+    /** 确保缓存目录里的 jar 与 native 库完整(下载/解包各只做一次), 返回缓存目录 */
+    private static File ensureJarReady(Context ctx, String jarUrl) throws Exception {
         // 以 jar url 的 md5 作为缓存目录名, 避免不同接口的 jar 互相覆盖
         String cacheKey = md5Hex(jarUrl);
         File jarDir = new File(ctx.getDir("jars", Context.MODE_PRIVATE), cacheKey);
@@ -88,6 +106,15 @@ public class SpiderLoader {
                 fos.write('1');
             }
         }
+        return jarDir;
+    }
+
+    /** 串行执行的加载主体: 保证共用 jar 的下载与解包只发生一次且完整 */
+    private static Spider loadJarLocked(Context ctx, Site site, String jarUrl) throws Exception {
+        File jarDir = ensureJarReady(ctx, jarUrl);
+        File dexFile = new File(jarDir, "spider.jar");
+        File libDir = new File(jarDir, "lib");
+
         // Android 10+ 禁止 DexClassLoader 加载可写 dex, 必须设为只读
         setReadOnly(dexFile);
 

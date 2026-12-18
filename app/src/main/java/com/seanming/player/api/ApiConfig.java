@@ -227,6 +227,17 @@ public class ApiConfig {
     private String wallpaper = "";
 
     public String getGlobalSpider() { return globalSpider; }
+
+    /** 后台预热当前接口的 spider jar(只对 jar 类接口有效; 失败静默, 不影响使用) */
+    private void preloadSpiderAsync() {
+        final String jar = globalSpider;
+        if (jar == null || jar.isEmpty() || appCtx == null) return;
+        new Thread(() -> {
+            try {
+                com.seanming.player.spider.SpiderLoader.preload(appCtx, jar);
+            } catch (Throwable ignored) {}
+        }, "spider-preload").start();
+    }
     public String getWallpaper() { return wallpaper; }
     public List<Parse> getParses() { return parses; }
     public Map<String, String> getGlobalHeaders() { return globalHeaders; }
@@ -864,6 +875,9 @@ public class ApiConfig {
         }
         // 异步加载直播源(与接口加载解耦, 避免单个直播源超时阻塞接口完成)
         loadLiveSources();
+        // 后台预热 spider jar: 切到饭太硬/集结这类 jar 接口后, 首次点开站点
+        // 不用再等 jar 下载(实测 1.4MB)与 native 库解包
+        preloadSpiderAsync();
 
         // 校验上次选中的站点仍存在
         String homeKey = PrefUtils.get(PrefUtils.K_HOME_SITE, "");
