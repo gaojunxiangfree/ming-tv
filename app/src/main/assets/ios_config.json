@@ -81,6 +81,26 @@
       "changeable": 1
     },
     {
+      "key": "subocj",
+      "name": "速播备用",
+      "type": 1,
+      "api": "https://subocj.com/api.php/provide/vod/",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "changeable": 1
+    },
+    {
+      "key": "tyys",
+      "name": "天悦资源",
+      "type": 1,
+      "api": "https://tyyszyapi.com/api.php/provide/vod/",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0,
+      "changeable": 1
+    },
+    {
       "key": "zuid",
       "name": "最大资源",
       "type": 1,

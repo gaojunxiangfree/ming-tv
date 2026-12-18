@@ -65,9 +65,9 @@ public class ApiConfig {
     private static final String[][] DEAD_SOURCE_REPLACEMENTS = {
             // 饭太硬: 原域名被防爬页接管, 官网给出的备用地址(图片伪装配置)
             {"http://www.xn--sss604efuw.cc/tv",
-                    "https://cdn09022024.gitlink.org.cn/api/v1/repos/xxooo/in/raw/in.bmp"},
+                    "http://www.xn--sss604efuw.net/tv"},
             {"http://www.xn--sss604efuw.cc",
-                    "https://cdn09022024.gitlink.org.cn/api/v1/repos/xxooo/in/raw/in.bmp"},
+                    "http://www.xn--sss604efuw.net/tv"},
             // 影视仓(tvbox.* 与 9280 三代接口): 站点大多失效/无分类, 直接移除
             {"http://tvbox.xn--4kq62z5rby2qupq9ub.top/", null},
             {"http://tvbox.xn--4kq62z5rby2qupq9ub.top", null},
@@ -84,7 +84,7 @@ public class ApiConfig {
     };
 
     /** 内置源列表版本: 地址有迁移时 +1, 用于给老用户做一次失效地址替换 */
-    private static final int BUILTIN_SOURCE_VERSION = 4;
+    private static final int BUILTIN_SOURCE_VERSION = 5;
     private static final String K_BUILTIN_SOURCE_VERSION = "builtin_source_version";
 
     /** 死链替换: 返回替换后的地址, null 表示该源已废弃需移除, 原样返回表示无需处理 */
@@ -108,14 +108,24 @@ public class ApiConfig {
      * 0825(2.7MB 大 jar)/0827(站点大面积失效)实测不可用, 未内置.
      */
     private static final String[] BUILTIN_SOURCES = {
-            IOS_API_URL,                                                            // 内置聚合源(12 个 CMS 源)
-            "https://cdn09022024.gitlink.org.cn/api/v1/repos/xxooo/in/raw/in.bmp",  // 饭太硬(备用地址, 图片伪装)
+            IOS_API_URL,                                                            // 内置聚合源(9 个实测可用的 CMS 直连源)
+            "http://www.xn--sss604efuw.net/tv",                                     // 饭太硬·官方新地址(49 站点 + 5 直播, 实测 0.6s)
+            "http://www.xn--sss604efuw.art/tv",                                     // 饭太硬·备用地址
+            "https://cdn09022024.gitlink.org.cn/api/v1/repos/xxooo/in/raw/in.bmp",  // 饭太硬·gitlink 镜像(图片伪装)
             "https://raw.githubusercontent.com/gaotianliuyun/gao/master/0826.json",  // TVBox·叨观荐影仓(jar 爬虫/网盘/直播聚合)
+            "https://jijietvbox.lol/jieTVbox/jieluntan.json",                       // 集结TVBox·影视源合集(192 站点 + 38 直播, 实测 3.3s)
     };
 
     /** 1.2.12 新增的 TVBox 接口源: 老用户升级后补一次(删除过的不再复活) */
     private static final String[] EXTRA_API_SOURCES = {
             "https://raw.githubusercontent.com/gaotianliuyun/gao/master/0826.json",
+    };
+
+    /** 1.2.15 新增的 TVBox 接口源(实测可用): 老用户升级后补一次 */
+    private static final String[] EXTRA_API_SOURCES_1215 = {
+            "http://www.xn--sss604efuw.net/tv",
+            "http://www.xn--sss604efuw.art/tv",
+            "https://jijietvbox.lol/jieTVbox/jieluntan.json",
     };
 
     /**
@@ -140,6 +150,8 @@ public class ApiConfig {
             "https://sub.ottiptv.cc/douyuyqk.m3u",                                  // 简片系·斗鱼一起看(941路, 直播互动)
             "https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u",   // vbskycn(630频道, 央视/卫视/地方)
             "https://raw.githubusercontent.com/wwb521/live/main/tv.m3u",            // wwb521(280频道, 含港澳台)
+            "https://mgtv.ottiptv.cc/mglist.m3u",                                   // 歌手/芒果直播(197路, 实测 1.8s)
+            "https://sub.ottiptv.cc/bililive.m3u",                                  // B站直播(1311路, 实测 2.7s)
     };
 
     /** 1.2.11 新增的直播源: 老用户升级后补一次(删除过的不再复活) */
@@ -151,6 +163,12 @@ public class ApiConfig {
     /** 1.2.14 新增的内置央视源: 老用户升级后补一次(删除过的不再复活) */
     private static final String[] EXTRA_LIVE_SOURCES_1214 = {
             CCTV_LIVE_ASSET,
+    };
+
+    /** 1.2.15 新增的直播源(歌手/芒果、B站直播): 老用户升级后补一次 */
+    private static final String[] EXTRA_LIVE_SOURCES_1215 = {
+            "https://mgtv.ottiptv.cc/mglist.m3u",
+            "https://sub.ottiptv.cc/bililive.m3u",
     };
 
     /** 兜底直播源: 配置的直播源全部解析失败时才启用, 保证直播页不为空 */
@@ -277,6 +295,14 @@ public class ApiConfig {
                     liveSources.add(0, u);
                 }
                 PrefUtils.putBool(PrefUtils.K_LIVE_CCTV_SEEDED, true);
+                persistLiveSources();
+            }
+            // 1.2.15 新增直播源补种(芒果/歌手、B站直播)
+            if (!PrefUtils.getBool(PrefUtils.K_LIVE_EXTRA_SEEDED_1215, false)) {
+                for (String u : EXTRA_LIVE_SOURCES_1215) {
+                    if (!liveSources.contains(u)) liveSources.add(u);
+                }
+                PrefUtils.putBool(PrefUtils.K_LIVE_EXTRA_SEEDED_1215, true);
                 persistLiveSources();
             }
         }
@@ -525,6 +551,14 @@ public class ApiConfig {
                     if (!apiSources.contains(u)) apiSources.add(u);
                 }
                 PrefUtils.putBool(PrefUtils.K_EXTRA_API_SEEDED, true);
+                persistSources();
+            }
+            // 1.2.15 新增的接口源(饭太硬新地址/集结合集)对老用户补一次
+            if (!PrefUtils.getBool(PrefUtils.K_EXTRA_API_SEEDED_1215, false)) {
+                for (String u : EXTRA_API_SOURCES_1215) {
+                    if (!apiSources.contains(u)) apiSources.add(u);
+                }
+                PrefUtils.putBool(PrefUtils.K_EXTRA_API_SEEDED_1215, true);
                 persistSources();
             }
             // 当前激活地址不在列表时并入, 保证列表里一定能看到"当前"

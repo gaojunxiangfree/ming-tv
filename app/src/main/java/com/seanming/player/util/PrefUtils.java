@@ -32,6 +32,8 @@ public class PrefUtils {
     public static final String K_IOS_SOURCE_SEEDED = "ios_source_seeded";
     /** 1.2.12 新增 TVBox 接口源是否已给老用户补过一次 */
     public static final String K_EXTRA_API_SEEDED = "extra_api_seeded";
+    /** 1.2.15 新增 TVBox 接口源(饭太硬新地址/集结合集)是否已补过一次 */
+    public static final String K_EXTRA_API_SEEDED_1215 = "extra_api_seeded_1215";
     /** 独立直播源列表(JSON 数组), 与接口源分开配置; 列表内全部生效 */
     public static final String K_LIVE_SOURCES = "live_sources";
     /** 内置直播源是否已一次性并入列表 */
@@ -40,6 +42,8 @@ public class PrefUtils {
     public static final String K_LIVE_EXTRA_SEEDED = "live_extra_seeded";
     /** 1.2.14 内置央视源是否已给老用户补过一次 */
     public static final String K_LIVE_CCTV_SEEDED = "live_cctv_seeded";
+    /** 1.2.15 新增直播源(芒果/歌手、B站直播)是否已补过一次 */
+    public static final String K_LIVE_EXTRA_SEEDED_1215 = "live_extra_seeded_1215";
     /** 是否额外跟随接口自带的直播源: "1"是 / "0"否 */
     public static final String K_LIVE_USE_API = "live_use_api";
     public static final String K_HOME_SITE = "home_site";
