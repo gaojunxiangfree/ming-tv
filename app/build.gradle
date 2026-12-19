@@ -7,6 +7,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.26 2026-12-19  直播源优化: 后台探测每条线路可用性并剔除死链(可用源保留), 默认进入央视频道并播放 CCTV1,
+//                     同频道多镜像优先选可用线路, 连续失败 2 次才判死避免误杀
 //  1.2.25 2026-12-19  修复部分爬虫站点(如玩偶哥哥)点播放直接退回: 剧集改用内存交接, 集号越界/解析异常兜底;
 //                     直播页去掉常驻左上角"返回"按钮(用遥控器/系统返回键)
 //  1.2.24 2026-12-19  首次进入播放页默认不弹控制层(点画面/方向键唤出), 默认接口源改为饭太硬
@@ -53,8 +55,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10225
-def appVersionName = '1.2.25'
+def appVersionCode = 10226
+def appVersionName = '1.2.26'
 def apkBaseName = 'ming-tv'
 
 android {

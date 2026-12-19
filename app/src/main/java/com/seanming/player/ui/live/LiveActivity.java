@@ -140,11 +140,18 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         @Override
         public void run() {
             if (player == null || multiMode) return;
-            if (player.getPlaybackState() == Player.STATE_READY) return;
+            LiveChannel ch0 = currentChannelObj();
+            if (player.getPlaybackState() == Player.STATE_READY) {
+                // 这条线路实测能播: 记入健康度缓存, 下次优先保留
+                if (ch0 != null) LiveHealth.markAlive(ch0.currentUrl());
+                return;
+            }
             if (ijkActive) return;
-            LiveChannel ch = currentChannelObj();
+            LiveChannel ch = ch0;
             Log.w(TAG, "起播超时, 尝试备用线路: " + (ch == null ? "null" : ch.name));
             if (ch != null && ch.urlIndex + 1 < ch.urls.size()) {
+                // 当前线路拉不到流: 连续失败两次才记为死链, 之后加载列表时剔除
+                LiveHealth.reportFailure(ch.currentUrl());
                 ch.urlIndex++;
                 playChannel(ch);
                 return;
@@ -258,6 +265,44 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
 
     // ================= 数据加载 =================
 
+    /** 当前可见的直播页: 直播源探测完成(剔除死链)后由 ApiConfig 回调刷新列表 */
+    private static java.lang.ref.WeakReference<LiveActivity> visible;
+
+    public static void onHealthUpdated() {
+        LiveActivity a = visible != null ? visible.get() : null;
+        if (a != null) a.handler.post(a::reloadChannelsKeepingPlaying);
+    }
+
+    /** 探测后刷新频道列表; 正在播的频道若还在列表里就保持不动, 避免打断播放 */
+    private void reloadChannelsKeepingPlaying() {
+        if (isFinishing()) return;
+        List<LiveChannelGroup> gs = ApiConfig.get().getLiveGroups();
+        if (gs == null || gs.isEmpty()) return;
+        String playing = currentChannelObj() != null ? currentChannelObj().name : null;
+        groups = gs;
+        List<String> names = new ArrayList<>();
+        for (LiveChannelGroup g : groups) names.add(g.name);
+        groupAdapter.submit(names);
+        int gi = Math.max(0, Math.min(currentGroup, groups.size() - 1));
+        currentGroup = gi;
+        groupAdapter.setSelected(gi);
+        currentChannels = groups.get(gi).channels;
+        channelAdapter.submit(currentChannels);
+        int sel = -1;
+        for (int i = 0; i < currentChannels.size(); i++) {
+            if (playing != null && playing.equals(currentChannels.get(i).name)) {
+                sel = i;
+                break;
+            }
+        }
+        if (sel >= 0) {
+            currentChannel = sel;
+            channelAdapter.setSelected(sel);
+        } else if (!currentChannels.isEmpty()) {
+            selectGroup(gi);
+        }
+    }
+
     private void loadGroups() {
         groups = ApiConfig.get().getLiveGroups();
         if (groups.isEmpty()) {
@@ -271,9 +316,31 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         List<String> names = new ArrayList<>();
         for (LiveChannelGroup g : groups) names.add(g.name);
         groupAdapter.submit(names);
-        // 恢复上次停留的分组(播放频道记忆)
-        int rememberGroup = PrefUtils.getInt(PrefUtils.K_LIVE_GROUP, 0);
-        selectGroup(rememberGroup >= 0 && rememberGroup < groups.size() ? rememberGroup : 0);
+        // 恢复上次停留的分组(播放频道记忆); 首次进入默认落在央视频道, 打开就能看 CCTV
+        int rememberGroup = PrefUtils.getInt(PrefUtils.K_LIVE_GROUP, -1);
+        int gi = (rememberGroup >= 0 && rememberGroup < groups.size()) ? rememberGroup : cctvGroupIndex();
+        selectGroup(gi);
+    }
+
+    /** 央视频道所在分组; 没有就取第一个分组 */
+    private int cctvGroupIndex() {
+        for (int i = 0; i < groups.size(); i++) {
+            String n = groups.get(i).name;
+            if (n != null && (n.contains("央视") || n.toUpperCase().contains("CCTV"))) return i;
+        }
+        return 0;
+    }
+
+    /** 频道列表里 CCTV1 的位置; 找不到返回 -1 */
+    private static int indexOfCctv1(List<LiveChannel> list) {
+        if (list == null) return -1;
+        for (int i = 0; i < list.size(); i++) {
+            String n = list.get(i).name;
+            if (n == null) continue;
+            String s = n.replace(" ", "").toUpperCase();
+            if (s.contains("CCTV1") || s.contains("CCTV-1") || s.contains("综合")) return i;
+        }
+        return -1;
     }
 
     private void selectGroup(int index) {
@@ -299,6 +366,11 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         if (!currentChannels.isEmpty()) {
             int target = rememberChannel >= 0 && rememberChannel < currentChannels.size()
                     ? rememberChannel : 0;
+            // 默认落在 CCTV1(综合), 保证"打开直播就能看 CCTV"
+            if (target == 0) {
+                int cctv = indexOfCctv1(currentChannels);
+                if (cctv >= 0) target = cctv;
+            }
             channelAdapter.setSelected(target);
             playChannel(currentChannels.get(target));
             scrollChannelTo(target, grabChannelFocus);
@@ -368,6 +440,15 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
             PrefUtils.putInt(PrefUtils.K_LIVE_CHANNEL, idx);
         }
         tvChannelName.setText(ch.name);
+        // 优先用探测过能播的线路: 同一频道往往挂了十几条镜像, 第一条经常是死链
+        if (!LiveHealth.isAlive(ch.currentUrl())) {
+            for (int i = 0; i < ch.urls.size(); i++) {
+                if (LiveHealth.isAlive(ch.urls.get(i))) {
+                    ch.urlIndex = i;
+                    break;
+                }
+            }
+        }
         String url = ch.currentUrl();
         refreshEpg();
         // EPG 是异步加载的, 8s 后补偿刷新一次
@@ -1069,6 +1150,7 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
     @Override
     protected void onResume() {
         super.onResume();
+        visible = new java.lang.ref.WeakReference<>(this);
         // 设置页改过直播源(增删/跟随接口自带)后回到直播页: 重新拉取频道列表
         if (ApiConfig.get().consumeLiveReloadPending()) {
             retryCount = 0;
@@ -1087,6 +1169,7 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
     @Override
     protected void onPause() {
         super.onPause();
+        visible = null;
         // 收起数字键提示并清空输入缓冲, 避免残留
         hideNumberInput();
         numberBuf.setLength(0);

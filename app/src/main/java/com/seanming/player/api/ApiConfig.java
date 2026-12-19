@@ -465,12 +465,24 @@ public class ApiConfig {
                     merger.merge(parseLiveSafe(url, null));
                 }
             }
+            // 剔除缓存里已知失效的线路/频道, 保证 CCTV/地方台点开就能播
+            com.seanming.player.ui.live.LiveHealth.prune(groups);
             liveGroups.clear();
             liveGroups.addAll(groups);
             liveEpgUrls.clear();
             liveEpgUrls.addAll(epgs);
             // 直播源就绪后异步加载 EPG 节目单(声明地址不可用时自动回退兜底 EPG)
             EpgManager.get().load(new ArrayList<>(epgs));
+            // 后台探测没验证过的线路: 探测完成后剔除死链并通知直播页刷新列表
+            com.seanming.player.ui.live.LiveHealth.probe(groups, () -> {
+                if (com.seanming.player.ui.live.LiveHealth.prune(groups) > 0) {
+                    liveGroups.clear();
+                    liveGroups.addAll(groups);
+                    liveReloadPending = true;
+                    com.seanming.player.ui.live.LiveActivity.onHealthUpdated();
+                    android.util.Log.i("ApiConfig", "直播源探测后剔除死链, 剩余分组: " + liveGroups.size());
+                }
+            });
         });
     }
 
