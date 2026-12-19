@@ -7,6 +7,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.seanming.player.bean.LiveChannel;
 import com.seanming.player.bean.LiveChannelGroup;
 import com.seanming.player.bean.Parse;
 import com.seanming.player.bean.Site;
@@ -382,6 +383,7 @@ public class ApiConfig {
         ThreadUtils.io(() -> {
             List<LiveChannelGroup> groups = new ArrayList<>();
             List<String> epgs = new ArrayList<>();
+            LiveMerger merger = new LiveMerger(groups, epgs);
             // 多个直播源并行拉取: 避免串行等待(尤其海外/代理源)导致直播页打开慢;
             // M3uParser 内部已有短超时(8s连接/12s读取), 这里再加整体上限兜底
             java.util.concurrent.ExecutorService pool =
@@ -391,9 +393,11 @@ public class ApiConfig {
                 for (String url : urls) {
                     futures.add(pool.submit(() -> parseLiveSafe(url, hdrs)));
                 }
+                // 按"源列表顺序"合并(而不是完成先后): 内置央视源在列表首位,
+                // 它的频道与线路就会排在前面, 自动播放优先走实测可播的线路
                 for (java.util.concurrent.Future<M3uParser.Result> f : futures) {
                     try {
-                        collectLive(f.get(25, java.util.concurrent.TimeUnit.SECONDS), groups, epgs);
+                        merger.merge(f.get(25, java.util.concurrent.TimeUnit.SECONDS));
                     } catch (Throwable ignored) {}
                 }
             } finally {
@@ -403,7 +407,7 @@ public class ApiConfig {
             if (groups.isEmpty()) {
                 android.util.Log.w("ApiConfig", "no live channels from configured sources -> fallback");
                 for (String url : FALLBACK_LIVE_URLS) {
-                    collectLive(parseLiveSafe(url, null), groups, epgs);
+                    merger.merge(parseLiveSafe(url, null));
                 }
             }
             liveGroups.clear();
@@ -415,10 +419,64 @@ public class ApiConfig {
         });
     }
 
-    private static void collectLive(M3uParser.Result r, List<LiveChannelGroup> groups, List<String> epgs) {
-        if (r == null) return;
-        groups.addAll(r.groups);
-        for (String epg : r.epgUrls) if (!epgs.contains(epg)) epgs.add(epg);
+    /**
+     * 直播频道合并器: 按源顺序把多路直播源的频道并成一份.
+     *
+     * <p>解决两个问题:
+     * 1. 多个源都带"央视频道"这类分组时, 同名频道会重复出现好几条,
+     *    用户点到哪条全看运气(实测点到饭太硬源里的死链就一直在跳台);
+     * 2. 同一频道在不同源有不同地址, 应该合成一个频道的多条线路,
+     *    这样播放失败时直播页的换线路逻辑才能用上.
+     *
+     * <p>先合并进来的源优先级更高(内置央视源排在源列表首位), 其线路排在前面.
+     */
+    private static final class LiveMerger {
+        private final List<LiveChannelGroup> groups;
+        private final List<String> epgs;
+        /** 分组名 -> 分组 */
+        private final Map<String, LiveChannelGroup> groupIndex = new LinkedHashMap<>();
+        /** 分组名 \u0000 归一化频道名 -> 频道 */
+        private final Map<String, LiveChannel> channelIndex = new LinkedHashMap<>();
+
+        LiveMerger(List<LiveChannelGroup> groups, List<String> epgs) {
+            this.groups = groups;
+            this.epgs = epgs;
+        }
+
+        void merge(M3uParser.Result r) {
+            if (r == null) return;
+            for (String epg : r.epgUrls) if (!epgs.contains(epg)) epgs.add(epg);
+            for (LiveChannelGroup src : r.groups) {
+                String gName = src.name == null ? "" : src.name;
+                LiveChannelGroup dst = groupIndex.get(gName);
+                if (dst == null) {
+                    dst = new LiveChannelGroup(src.name);
+                    groupIndex.put(gName, dst);
+                    groups.add(dst);
+                }
+                for (LiveChannel c : src.channels) {
+                    String key = gName + "\u0000" + normChannel(c.name);
+                    LiveChannel exist = channelIndex.get(key);
+                    if (exist == null) {
+                        dst.channels.add(c);
+                        channelIndex.put(key, c);
+                        continue;
+                    }
+                    // 同名频道: 追加线路(保持先到的源在前), 播放时可自动换线
+                    for (String u : c.urls) if (!exist.urls.contains(u)) exist.urls.add(u);
+                    for (String u : c.recUrls) if (!exist.recUrls.contains(u)) exist.recUrls.add(u);
+                    if (exist.logo == null || exist.logo.isEmpty()) exist.logo = c.logo;
+                    if (exist.epgId == null || exist.epgId.isEmpty()) exist.epgId = c.epgId;
+                    if (exist.group == null || exist.group.isEmpty()) exist.group = c.group;
+                }
+            }
+        }
+
+        /** 频道名归一化: 忽略空白/连字符/括号/大小写, CCTV1 与 CCTV-1 视为同一频道 */
+        private static String normChannel(String name) {
+            if (name == null) return "";
+            return name.replaceAll("[\\s\\-_·（）()\\[\\]【】]+", "").toLowerCase();
+        }
     }
 
     private static M3uParser.Result parseLiveSafe(String url, Map<String, String> hdrs) {
