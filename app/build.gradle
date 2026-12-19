@@ -7,6 +7,7 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.24 2026-12-19  首次进入播放页默认不弹控制层(点画面/方向键唤出), 默认接口源改为饭太硬
 //  1.2.23 2026-12-19  修复 4K(3840x1608) 播放变 PPT/无声: media3 回退到 1.3.1 与 ffmpeg 音频渲染器对齐,
 //                     音频改为软解优先(对齐影视仓), 关闭视频解码器自动回退软解, TS 解析参数/容器类型识别对齐影视仓
 //  1.2.22 2026-12-19  详情页小窗与全屏共用同一个播放器(切换零重建/零缓冲), 新增 ffmpeg 音频软解
@@ -50,8 +51,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10223
-def appVersionName = '1.2.23'
+def appVersionCode = 10224
+def appVersionName = '1.2.24'
 def apkBaseName = 'ming-tv'
 
 android {

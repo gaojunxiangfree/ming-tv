@@ -491,8 +491,9 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         initPlayer();
         updatePlayPauseLabel();
         playCurrent();
-        // 初始显示控制层, 播放开始后自动隐藏
-        showControls();
+        // 首次进入不弹控制层(倍速/快进那一栏), 画面直接全屏播放;
+        // 点一下画面或按遥控器方向键即可唤出控制条
+        hideControls();
     }
 
     /** 会话身份: 站点|影片, 与线路/集号一起判断"是不是同一集" */

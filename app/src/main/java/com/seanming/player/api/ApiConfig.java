@@ -48,9 +48,12 @@ public class ApiConfig {
     private String apiUrl = "";
     private boolean loaded;
 
-    /** 默认接口源: 内置聚合源(12 个 CMS 采集源, 免配置且无 jar 依赖).
-     *  原默认源 饭太硬 www.xn--sss604efuw.cc/tv 已改为返回防爬 HTML, 不再可用. */
-    public static final String DEFAULT_API_URL = "assets://ios_config.json";
+    /** 饭太硬接口源(图片伪装配置, 必须用 okhttp UA 请求) */
+    public static final String FANTAIYING_API_URL = "http://www.xn--sss604efuw.cc/tv";
+
+    /** 默认接口源: 饭太硬(49 个 jar 站点, 首页/播放均实测可用).
+     *  加载失败时 loadWithFallback 会自动回退到内置聚合源, 保证开屏不为空. */
+    public static final String DEFAULT_API_URL = FANTAIYING_API_URL;
 
     /**
      * iOS 版内置搜索源(assets://ios_config.json): 与 iOS 版 SourceRegistry 一致的 12 个苹果CMS 采集源,
@@ -114,7 +117,7 @@ public class ApiConfig {
      */
     private static final String[] BUILTIN_SOURCES = {
             IOS_API_URL,                                                   // 内置聚合源(10 个实测可用的 CMS 直连源)
-            "http://www.xn--sss604efuw.cc/tv",                             // 饭太硬(图片伪装配置, 44 个 jar 站点)
+            FANTAIYING_API_URL,                                            // 饭太硬(图片伪装配置, 44 个 jar 站点)
             "http://tvbox.xn--4kq62z5rby2qupq9ub.top/",                     // 影视仓(明文 JSON, 89 个 jar 站点)
     };
 
@@ -547,6 +550,7 @@ public class ApiConfig {
     /** 启动时尝试加载上次配置; 无配置时优先加载用户默认源, 失败回退到内置源 */
     public void loadLast(ThreadUtils.Callback<Boolean> callback) {
         getSources();                      // 先跑一次内置源迁移(失效地址替换/移除)
+        migrateDefaultSource();
         String saved = PrefUtils.get(PrefUtils.K_API_URL, "");
         String url = saved.isEmpty() ? "" : replaceDeadSource(saved);
         if (url == null) url = "";         // 上次用的源已废弃: 回落到默认源
@@ -674,6 +678,23 @@ public class ApiConfig {
             migrateDeadSources();
         }
         return apiSources;
+    }
+
+    /** 默认源版本: 1 = 饭太硬(1.2.24 起). 老安装升级时迁移一次 */
+    private static final String K_DEFAULT_SOURCE_VERSION = "default_source_version";
+
+    /**
+     * 把默认接口源切到饭太硬(只做一次):
+     * 只迁移"从没选过源"或还停留在内置聚合源的用户, 用户自己添加/选择过的源不做改动.
+     */
+    private void migrateDefaultSource() {
+        if (PrefUtils.getInt(K_DEFAULT_SOURCE_VERSION, 0) >= 1) return;
+        PrefUtils.putInt(K_DEFAULT_SOURCE_VERSION, 1);
+        String saved = PrefUtils.get(PrefUtils.K_API_URL, "");
+        if (saved.isEmpty() || IOS_API_URL.equals(saved)) {
+            PrefUtils.put(PrefUtils.K_API_URL, DEFAULT_API_URL);
+            android.util.Log.i("ApiConfig", "默认源切换为饭太硬: " + DEFAULT_API_URL);
+        }
     }
 
     /** 老用户升级: 把列表里已失效的内置源换成新地址, 废弃的源直接移除(只做一次) */
