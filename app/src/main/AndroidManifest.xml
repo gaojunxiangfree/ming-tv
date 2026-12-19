@@ -57,7 +57,9 @@
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|screenLayout|orientation" />
         <activity android:name=".ui.play.PlayActivity"
             android:launchMode="singleTop"
-            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|screenLayout|orientation" />
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|screenLayout|orientation|smallestScreenSize" />
         <activity android:name=".ui.live.LiveActivity"
             android:exported="false"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|screenLayout|orientation" />

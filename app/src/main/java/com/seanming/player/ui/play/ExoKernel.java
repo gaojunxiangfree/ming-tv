@@ -91,14 +91,20 @@ public class ExoKernel implements PlayerKernel {
         dataSourceFactory = new OkHttpDataSource.Factory(OkHttpUtil.mediaClient(ctx))
                 .setUserAgent(OkHttpUtil.UA);
         // 超时由底层 OkHttp 客户端统一控制(连接 10s / 读 20s, 弱网读超时放宽)
-        // 缓冲策略: 起播只需 0.8 秒内容(打开更快), 卡顿恢复等 3 秒再播(避免刚恢复又断);
+        // 缓冲策略(对齐影视仓 5.x 的 DefaultLoadControl 实测参数):
+        // 最小缓冲 45 秒(原 15 秒), 4K/高码率源不再刚播几秒就断流;
+        // 起播只需 1.5 秒内容, 卡顿恢复等 5 秒再播(影视仓同为 5 秒);
         // 缓冲上限 90 秒, 弱网/CDN 单连接限速时提前多下载, 减少播放中卡顿.
         // prioritizeTimeOverSizeThresholds: 高码率源按时间而非固定字节数缓冲, 4K 源不再因字节上限提前停止预载.
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15000, 90000, 800, 3000)
+                .setBufferDurationsMs(45000, 90000, 1500, 5000)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
-        player = new ExoPlayer.Builder(ctx)
+        // 解码失败自动回退: 4K HEVC/AV1 硬解不支持时自动换下一组解码器, 而不是直接黑屏报错
+        androidx.media3.exoplayer.DefaultRenderersFactory renderersFactory =
+                new androidx.media3.exoplayer.DefaultRenderersFactory(ctx)
+                        .setEnableDecoderFallback(true);
+        player = new ExoPlayer.Builder(ctx, renderersFactory)
                 .setTrackSelector(trackSelector)
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(ctx)

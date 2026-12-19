@@ -1834,6 +1834,60 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 || lower.contains(".mov") || lower.contains(".webm") || lower.contains(".mp3");
     }
 
+    /** 画中画(小窗)相关: 离开播放页时缩成小窗, 播放器实例不销毁, 回全屏零缓冲 */
+    private boolean pipRequested;
+
+    private boolean pipSupported() {
+        return android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+                && getPackageManager().hasSystemFeature(
+                        android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    /** 当前是否在小窗里(minSdk 21, isInPictureInPictureMode 需要 API 24) */
+    private boolean inPip() {
+        return android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N
+                && isInPictureInPictureMode();
+    }
+
+    /**
+     * 按下 Home / 被切到后台: 正在播放就进画中画小窗.
+     * 小窗与全屏是同一个 Activity + 同一个播放器实例, 回来时不需要重新 prepare,
+     * 因此不会像"退出再进"那样重新缓冲(对齐影视仓的小窗体验).
+     */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (!pipSupported() || inPip()) return;
+        if (kernel == null || !kernel.isPlaying()) return;
+        try {
+            pipRequested = true;
+            android.app.PictureInPictureParams.Builder builder =
+                    new android.app.PictureInPictureParams.Builder()
+                            .setAspectRatio(new android.util.Rational(16, 9));
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(true);
+                builder.setSeamlessResizeEnabled(true);
+            }
+            setPictureInPictureParams(builder.build());
+            enterPictureInPictureMode(builder.build());
+        } catch (Throwable t) {
+            pipRequested = false;
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPip, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPip, newConfig);
+        // 小窗里藏掉所有控件, 只留画面; 回全屏再把控件和焦点恢复
+        if (isInPip) {
+            hideControls();
+            if (episodePanel != null) episodePanel.setVisibility(View.GONE);
+        } else {
+            pipRequested = false;
+            showControls();
+        }
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
@@ -1842,7 +1896,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             lastPlayPosition = kernel.getPosition();
         }
         saveHistory();
-        if (kernel != null) kernel.pause();
+        // 进画中画时不能暂停: 小窗要继续播, 否则回来还得重新缓冲
+        if (kernel != null && !pipRequested && !inPip()) kernel.pause();
         posHandler.removeCallbacks(posTicker);
         hideHandler.removeCallbacks(hideRunnable);
         hideHandler.removeCallbacks(hideGestureRunnable);
@@ -1851,6 +1906,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     @Override
     protected void onResume() {
         super.onResume();
+        if (!inPip()) pipRequested = false;
         posHandler.postDelayed(posTicker, 200);
     }
 
