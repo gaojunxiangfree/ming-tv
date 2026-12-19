@@ -50,6 +50,12 @@ public class ExoKernel implements PlayerKernel {
     private final List<TrackGroup> audioTrackGroups = new ArrayList<>();
     private Quality currentQuality;
     private String currentUrl;
+    /** ffmpeg 音频软解是否启用(音频报错时会临时关掉并重试一次) */
+    private boolean ffmpegAudio = true;
+    /** 是否已经因音频错误重试过, 避免无限重建 */
+    private boolean ffmpegRetryDone;
+    private Context appCtx;
+    private long lastStartPos;
     private OkHttpDataSource.Factory dataSourceFactory;
     /** 最近一次视频尺寸: 视图尚未完成布局时先记下, 布局完成后重新计算画面模式 */
     private int lastVideoW;
@@ -114,6 +120,7 @@ public class ExoKernel implements PlayerKernel {
 
     /** 创建播放引擎(只创建一次, 详情页小窗与全屏页共用同一个实例) */
     private void createPlayer(Context ctx) {
+        appCtx = ctx.getApplicationContext();
         // 创建 ExoPlayer, 使用 OkHttp DataSource 支持自定义 headers 和 UA,
         // 使用 DefaultTrackSelector 支持多码率清晰度切换
         trackSelector = new DefaultTrackSelector(ctx);
@@ -133,14 +140,17 @@ public class ExoKernel implements PlayerKernel {
         // 起播只需 1.5 秒内容, 卡顿恢复等 5 秒再播(影视仓同为 5 秒);
         // 缓冲上限 90 秒, 弱网/CDN 单连接限速时提前多下载, 减少播放中卡顿.
         // prioritizeTimeOverSizeThresholds: 高码率源按时间而非固定字节数缓冲, 4K 源不再因字节上限提前停止预载.
+        // 缓冲策略(对齐影视仓 5.x): 最小 50 秒 / 上限 90 秒 / 卡顿恢复等 5 秒.
+        // 注意不要开 prioritizeTimeOverSizeThresholds: 4K 高码率源按时间无限预载会把堆吃到几百 MB,
+        // 盒子内存紧张时会频繁 GC, 表现就是"一卡一卡像 PPT"; 影视仓保持按字节上限预载.
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(45000, 90000, 1500, 5000)
-                .setPrioritizeTimeOverSizeThresholds(true)
+                .setBufferDurationsMs(50000, 90000, 1500, 5000)
                 .build();
-        // 解码失败自动回退: 4K HEVC/AV1 硬解不支持时自动换下一组解码器, 而不是直接黑屏报错
-        // 音频软解兜底(对齐影视仓 5.x 的 FfmpegAudioRenderer 做法):
-        // 不少 4K/蓝光源音轨是 AC-3 / E-AC3 / DTS, 电视盒子没有对应硬解时会整片无声,
-        // 这里在硬解音频渲染器之后追加 ffmpeg 音频渲染器, 硬解不支持时自动改为软解.
+        // 渲染器完全对齐影视仓 5.x(qn.java):
+        //  - ffmpeg 音频渲染器放在硬解之前(软解优先), 音轨是 AC-3/E-AC3/DTS 时不会有
+        //    "盒子声明支持但只支持直通/静音"导致的无声, 也不会因为音频解码失败把整片拖死;
+        //  - 视频不做解码器自动回退(影视仓默认也是关闭): 回退到软解会让 4K 片源变成"一张一张出图"的 PPT,
+        //    硬件解不了时宁可明确换内核, 也不要静默降级.
         androidx.media3.exoplayer.DefaultRenderersFactory renderersFactory =
                 new androidx.media3.exoplayer.DefaultRenderersFactory(ctx) {
                     @Override
@@ -151,22 +161,29 @@ public class ExoKernel implements PlayerKernel {
                             android.os.Handler eventHandler,
                             androidx.media3.exoplayer.audio.AudioRendererEventListener eventListener,
                             java.util.ArrayList<androidx.media3.exoplayer.Renderer> out) {
+                        if (ffmpegAudio && ffmpegAudioAvailable()) {
+                            try {
+                                // 放在最前: 音频优先软解(与影视仓一致), 保证任何音轨都能出声
+                                out.add(new io.github.anilbeesetti.nextlib.media3ext.ffdecoder
+                                        .FfmpegAudioRenderer(eventHandler, eventListener, audioSink));
+                                android.util.Log.i("ExoKernel", "ffmpeg 音频软解已启用(优先)");
+                            } catch (Throwable t) {
+                                android.util.Log.w("ExoKernel", "ffmpeg 音频软解不可用: " + t);
+                            }
+                        }
                         super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector,
                                 enableDecoderFallback, audioSink, eventHandler, eventListener, out);
-                        try {
-                            // 追加在最后: 硬解能播时仍优先硬解(省电、延迟低), 只有硬解不支持才轮到软解
-                            out.add(new io.github.anilbeesetti.nextlib.media3ext.ffdecoder
-                                    .FfmpegAudioRenderer(eventHandler, eventListener, audioSink));
-                            android.util.Log.i("ExoKernel", "ffmpeg 音频软解已启用");
-                        } catch (Throwable t) {
-                            android.util.Log.w("ExoKernel", "ffmpeg 音频软解不可用: " + t);
-                        }
                     }
-                }.setEnableDecoderFallback(true);
+                }.setEnableDecoderFallback(false);
+        // 传输流(直播/部分 4K 源)解析参数对齐影视仓: 提高时间戳搜索范围, 避免 TS 时间戳错乱导致解码失败
+        androidx.media3.extractor.DefaultExtractorsFactory extractors =
+                new androidx.media3.extractor.DefaultExtractorsFactory()
+                        .setTsExtractorFlags(64)
+                        .setTsExtractorTimestampSearchBytes(338400);
         player = new ExoPlayer.Builder(ctx, renderersFactory)
                 .setTrackSelector(trackSelector)
                 .setLoadControl(loadControl)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(ctx)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(ctx, extractors)
                         .setDataSourceFactory(new AdFilterDataSource.Factory(dataSourceFactory)))
                 .build();
         // 拖动进度条时按最近关键帧定位: 不必解码到精确帧, 进度跳转明显更快
@@ -195,6 +212,11 @@ public class ExoKernel implements PlayerKernel {
 
             @Override
             public void onPlayerError(androidx.media3.common.PlaybackException error) {
+                // 音频软解出错(部分设备的 ffmpeg 解码器不兼容): 关掉软解重建引擎, 从原位置继续.
+                // 视频硬解不受影响, 也避免"音频解不了→整片报错→切 IJK→4K 变 PPT"的连锁反应.
+                if (isAudioError(error) && retryWithoutFfmpeg()) return;
+                android.util.Log.e("ExoKernel", "onPlayerError code=" + error.errorCode
+                        + " " + error.getMessage());
                 if (listener != null) listener.onError(error.getMessage());
             }
 
@@ -283,6 +305,7 @@ public class ExoKernel implements PlayerKernel {
     public void setDataSource(String url, Map<String, String> headers, long startPosMs) {
         if (player == null) return;
         currentUrl = url;
+        lastStartPos = startPosMs;
         // 下发源解析返回的请求头(如 Referer / Cookie / UA 等),
         // 部分源缺 Referer 等请求头会加载失败或黑屏, 必须在建立数据源前设置
         if (headers != null && !headers.isEmpty() && dataSourceFactory != null) {
@@ -290,9 +313,80 @@ public class ExoKernel implements PlayerKernel {
                 dataSourceFactory.setDefaultRequestProperties(headers);
             } catch (Throwable ignored) {}
         }
-        MediaItem item = new MediaItem.Builder().setUri(url).build();
-        player.setMediaItem(item, startPosMs);
+        player.setMediaItem(buildMediaItem(url), startPosMs);
         player.prepare();
+    }
+
+    /**
+     * 按 URL 后缀显式指定容器类型.
+     * 4K 源常用无扩展名的跳转地址(如 /4k/xxx?id=), 光靠探测可能误判成普通文件,
+     * 影视仓在错误码 3003/2000 时同样会强制按 m3u8 解析.
+     */
+    private static MediaItem buildMediaItem(String url) {
+        MediaItem.Builder b = new MediaItem.Builder().setUri(url);
+        String low = url == null ? "" : url.toLowerCase();
+        if (low.contains(".m3u8")) {
+            b.setMimeType(MimeTypes.APPLICATION_M3U8);
+        } else if (low.contains(".mpd")) {
+            b.setMimeType(MimeTypes.APPLICATION_MPD);
+        }
+        return b.build();
+    }
+
+    /** ffmpeg 软解的这个 so 是否真的能加载(部分精简系统/ABI 会缺库) */
+    private static Boolean sFfmpegAvailable;
+
+    private static synchronized boolean ffmpegAudioAvailable() {
+        if (sFfmpegAvailable != null) return sFfmpegAvailable;
+        try {
+            System.loadLibrary("media3ext");
+            sFfmpegAvailable = true;
+        } catch (Throwable t) {
+            android.util.Log.w("ExoKernel", "ffmpeg 本地库加载失败: " + t);
+            sFfmpegAvailable = false;
+        }
+        return sFfmpegAvailable;
+    }
+
+    /** 是否是音频侧的错误(音频轨初始化/写入失败, 或解码失败且与音轨相关) */
+    private static boolean isAudioError(androidx.media3.common.PlaybackException e) {
+        if (e == null) return false;
+        int code = e.errorCode;
+        if (code == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
+                || code == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED) {
+            return true;
+        }
+        if (code == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                || code == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED) {
+            String m = (e.getMessage() == null ? "" : e.getMessage()).toLowerCase();
+            return m.contains("audio") || m.contains("ffmpeg") || m.contains("ac3")
+                    || m.contains("eac3") || m.contains("dts") || m.contains("truehd")
+                    || m.contains("audio decoder");
+        }
+        return false;
+    }
+
+    /** 关掉 ffmpeg 音频软解后重建引擎(只重试一次), 从原位置续播 */
+    private boolean retryWithoutFfmpeg() {
+        if (!ffmpegAudio || ffmpegRetryDone || appCtx == null) return false;
+        ffmpegRetryDone = true;
+        ffmpegAudio = false;
+        long pos = player != null ? player.getCurrentPosition() : lastStartPos;
+        boolean wasPlaying = player != null && player.getPlayWhenReady();
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+        createPlayer(appCtx);
+        if (playerView != null) playerView.setPlayer(player);
+        if (currentUrl != null) {
+            player.setMediaItem(buildMediaItem(currentUrl), Math.max(0, pos));
+            player.prepare();
+            player.setPlayWhenReady(wasPlaying);
+        }
+        android.util.Log.w("ExoKernel", "音频软解失败, 已禁用 ffmpeg 音频并重建引擎 pos=" + pos);
+        if (listener != null) listener.onStateChanged(STATE_BUFFERING);
+        return true;
     }
 
     @Override

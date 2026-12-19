@@ -7,6 +7,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.23 2026-12-19  修复 4K(3840x1608) 播放变 PPT/无声: media3 回退到 1.3.1 与 ffmpeg 音频渲染器对齐,
+//                     音频改为软解优先(对齐影视仓), 关闭视频解码器自动回退软解, TS 解析参数/容器类型识别对齐影视仓
 //  1.2.22 2026-12-19  详情页小窗与全屏共用同一个播放器(切换零重建/零缓冲), 新增 ffmpeg 音频软解
 //                     (AC-3/E-AC3/DTS 音轨不再整片切 IJK), 返回小窗继续播不重新起播
 //  1.2.21 2026-12-19  播放流畅度对齐影视仓: 缓冲水位 15s→45s、卡顿恢复等待 3s→5s、解码失败自动回退,
@@ -48,8 +50,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10222
-def appVersionName = '1.2.22'
+def appVersionCode = 10223
+def appVersionName = '1.2.23'
 def apkBaseName = 'ming-tv'
 
 android {
@@ -120,11 +122,13 @@ androidComponents {
 
 dependencies {
     // 播放内核: Media3 ExoPlayer
-    implementation 'androidx.media3:media3-exoplayer:1.4.1'
-    implementation 'androidx.media3:media3-exoplayer-hls:1.4.1'
-    implementation 'androidx.media3:media3-exoplayer-dash:1.4.1'
-    implementation 'androidx.media3:media3-datasource-okhttp:1.4.1'
-    implementation 'androidx.media3:media3-ui:1.4.1'
+    // 版本必须与 nextlib-media3ext 0.7.1 对齐(它按 media3 1.3.1 编译):
+    // 1.4.x 下 ffmpeg 音频渲染器的回调契约有变化, 会出现"有画面没声音/音频时钟不走导致画面 PPT".
+    implementation 'androidx.media3:media3-exoplayer:1.3.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.3.1'
+    implementation 'androidx.media3:media3-exoplayer-dash:1.3.1'
+    implementation 'androidx.media3:media3-datasource-okhttp:1.3.1'
+    implementation 'androidx.media3:media3-ui:1.3.1'
 
     // 播放内核: IJK (软/硬解), 用 CarGuo 在 Maven Central 上的预编译包
     implementation 'io.github.carguo:gsyijkjava:1.0.0'
