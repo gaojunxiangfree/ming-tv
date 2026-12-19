@@ -16,24 +16,8 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
-    <TextView
-        android:id="@+id/btnBack"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_alignParentTop="true"
-        android:layout_alignParentLeft="true"
-        android:layout_marginLeft="30dp"
-        android:layout_marginTop="20dp"
-        android:background="@drawable/bg_button_selector"
-        android:paddingLeft="24dp"
-        android:paddingTop="8dp"
-        android:paddingRight="24dp"
-        android:paddingBottom="8dp"
-        android:focusable="true"
-        android:focusableInTouchMode="true"
-        android:text="返回"
-        android:textSize="@dimen/sm_text_body"
-        android:textColor="@color/sm_text" />
+    <!-- 直播页不再常驻"返回"按钮: 返回用遥控器/系统返回键即可,
+         常驻大按钮会挡住画面左上角. 需要返回时按遥控器返回键. -->
 
     <!-- 数字键选台提示: 输入频道号时短暂显示 -->
     <TextView

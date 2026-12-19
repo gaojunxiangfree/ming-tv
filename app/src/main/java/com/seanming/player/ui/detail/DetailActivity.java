@@ -969,9 +969,11 @@ public class DetailActivity extends AppCompatActivity {
         previewPendingPlay = false;
         android.util.Log.i("DetailActivity", "enter fullscreen: share=" + sharePlayer + " index=" + index);
         Intent i = new Intent(this, PlayActivity.class);
-        i.putExtra("vod", vod);
-        // siteKey 是 transient 字段, Intent 序列化 vod 时会丢失,
-        // 单独传递确保 PlayActivity 能找到正确的站点(跨站搜索后可能已切换站点)
+        // 交接同一个 Vod 对象: 爬虫站点(如玩偶哥哥)的剧集只存在内存 playFlags 里,
+        // 经 Intent 序列化会丢(vod_play_url 为空), 播放页就会解析不到剧集直接退回
+        PlayActivity.handoffVod = vod;
+        PlayActivity.handoffSiteKey = site.getKey();
+        // 不再把整部影片塞进 Intent: 剧集多的站点(如 4K 合集)序列化后可能超出 Binder 限制导致启动失败
         i.putExtra("siteKey", site.getKey());
         i.putExtra("flag", currentFlag);
         i.putExtra("index", index);

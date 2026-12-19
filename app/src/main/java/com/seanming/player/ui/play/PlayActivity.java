@@ -58,6 +58,15 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     /** 全屏播放页是否存活: 详情页用它兜底判断"是否是异常返回", 避免小窗被永久锁死 */
     public static volatile boolean alive;
 
+    /**
+     * 详情页 → 播放页的影片交接.
+     * 部分爬虫站点(如玩偶哥哥)的剧集只存在于内存里的 playFlags, vod_play_url 是空的;
+     * 而 playFlags 是 transient 字段, 经过 Intent 序列化会丢失, 播放页就会解析不到剧集直接退出.
+     * 这里直接交接同一个 Vod 对象, 保证剧集完整; 每次播放覆盖保存, 不累积历史引用.
+     */
+    public static Vod handoffVod;
+    public static String handoffSiteKey;
+
     private FrameLayout playerContainer;
     private PlayerKernel kernel;
     /** 是否接管了详情页小窗的共享播放器(进入全屏时不重建解码器, 直接续播已缓冲的画面) */
@@ -259,6 +268,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         ScreenUtil.applyTvTextSizes(findViewById(android.R.id.content));
 
         vod = (Vod) getIntent().getSerializableExtra("vod");
+        // Intent 里没有(或已丢失)时用详情页交接的对象, 爬虫站点的剧集才不会丢
+        if (vod == null) vod = handoffVod;
         flag = getIntent().getStringExtra("flag");
         index = getIntent().getIntExtra("index", 0);
         reuseSharedPlayer = getIntent().getBooleanExtra("reusePlayer", false);
@@ -266,6 +277,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         // siteKey 是 transient 字段, vod 经 Intent 序列化后会丢失,
         // 优先使用 DetailActivity 单独传递的 siteKey extra
         String siteKey = getIntent().getStringExtra("siteKey");
+        if (siteKey == null || siteKey.isEmpty()) siteKey = handoffSiteKey;
         site = findSite(siteKey != null ? siteKey : vod.siteKey);
         // 网盘直连: 接收外部传入的请求头(WebDAV Basic 等)
         String headersJson = getIntent().getStringExtra("headers");
@@ -281,6 +293,14 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         if (vod.playFlags == null || vod.playFlags.isEmpty()) {
             vod.parsePlayFrom();
         }
+        // 爬虫站点的剧集可能只存在于内存 playFlags 中(vod_play_url 为空),
+        // 此时直接用详情页交接过来的剧集, 否则会"点了播放直接退回"
+        if ((vod.playFlags == null || vod.playFlags.isEmpty())
+                && handoffVod != null && handoffVod.playFlags != null
+                && !handoffVod.playFlags.isEmpty()) {
+            vod.playFlags = handoffVod.playFlags;
+            android.util.Log.i("PlayActivity", "复用详情页交接的剧集: " + vod.playFlags.keySet());
+        }
         if (vod.playFlags == null || vod.playFlags.isEmpty()) {
             Toast.makeText(this, "播放信息缺失", Toast.LENGTH_SHORT).show();
             finish();
@@ -290,7 +310,19 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             flag = vod.playFlags.keySet().iterator().next();
         }
         episodes = vod.playFlags.get(flag);
-        if (episodes == null || episodes.isEmpty()) { finish(); return; }
+        if (episodes == null || episodes.isEmpty()) {
+            android.util.Log.w("PlayActivity", "episodes 为空: flag=" + flag
+                    + " flags=" + vod.playFlags.keySet());
+            Toast.makeText(this, "该线路暂无剧集，请切换其他线路", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+        // 集号越界兜底: 换线路后集数可能变少, 不钳制会在 playCurrent 里越界崩溃(表现为点了播放直接退出)
+        if (index < 0 || index >= episodes.size()) {
+            android.util.Log.w("PlayActivity", "集号越界: index=" + index
+                    + " size=" + episodes.size() + ", 已回到第 1 集");
+            index = 0;
+        }
         // 记录初始线路: 自动换线时不再跳回已失败的那条
         triedFlags.add(flag);
 
@@ -1711,6 +1743,10 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     }
 
     private void playCurrent() {
+        // 集号越界保护: 部分站点换线路后集数会变少, 越界会直接崩溃(点了播放像"退出")
+        if (episodes == null || episodes.isEmpty()) return;
+        if (index < 0) index = 0;
+        if (index >= episodes.size()) index = episodes.size() - 1;
         Vod.Episode ep = episodes.get(index);
         tvTitle.setText(vod.vod_name + "  " + ep.name);
 
@@ -1753,11 +1789,19 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             if (site != null && site.isSpider()) {
                 // spider 站点的 ep.url 是编码后的 ID, 不是可播放地址,
                 // 必须通过 playerContent 解析; 失败则不播放
-                Result r = SpiderManager.playerContent(site, flag, ep.url, null);
-                android.util.Log.i("PlayActivity", "playerContent flag=" + flag + " ep.url=" + ep.url
-                        + " => url=" + r.url + " parse=" + r.parse + " header=" + r.header
-                        + " err=" + r.msg);
-                if (!r.hasError() && r.url != null && !r.url.isEmpty()) {
+                Result r = null;
+                try {
+                    r = SpiderManager.playerContent(site, flag, ep.url, null);
+                } catch (Throwable t) {
+                    // 部分爬虫(如带加固原生库的站点)解析时会抛异常, 不能让播放页直接崩掉
+                    android.util.Log.e("PlayActivity", "playerContent 异常: " + t);
+                }
+                if (r != null) {
+                    android.util.Log.i("PlayActivity", "playerContent flag=" + flag + " ep.url=" + ep.url
+                            + " => url=" + r.url + " parse=" + r.parse + " header=" + r.header
+                            + " err=" + r.msg);
+                }
+                if (r != null && !r.hasError() && r.url != null && !r.url.isEmpty()) {
                     url = r.url;
                     needParse = r.parse;
                     Map<String, String> spiderHeaders = null;

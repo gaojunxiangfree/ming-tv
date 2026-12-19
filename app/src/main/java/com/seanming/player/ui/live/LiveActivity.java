@@ -203,8 +203,6 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         channelPanel = findViewById(R.id.channelPanel);
         infoPanel = findViewById(R.id.infoPanel);
 
-        findViewById(R.id.btnBack).setOnClickListener(v -> finish());
-        setupFocusAnim(findViewById(R.id.btnBack));
         tvNumberInput = findViewById(R.id.tvNumberInput);
         // 仅"节目信息区"点击查看完整节目单, 面板空白/EPG 时间线区域不再误触发
         findViewById(R.id.programInfo).setOnClickListener(v -> showEpgDialog());
