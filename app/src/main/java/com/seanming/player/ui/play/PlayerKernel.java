@@ -87,6 +87,19 @@ public interface PlayerKernel {
      */
     void init(Context ctx, ViewGroup container);
 
+    /**
+     * 把渲染视图挂到容器上(播放引擎保持不变).
+     * 详情页小窗与全屏页复用同一个引擎时, 靠它来换画面.
+     * 默认实现为空: 不支持跨页面复用的内核(IJK)无需处理.
+     */
+    default void attachView(ViewGroup container) {}
+
+    /** 摘下渲染视图但保留播放引擎(不释放解码器与缓冲), 供另一个页面接管 */
+    default void detachView() {}
+
+    /** 是否支持跨页面复用同一个播放引擎(目前仅 Exo) */
+    default boolean isSharedEngine() { return false; }
+
     /** 设置数据源并准备播放, startPosMs 为起始位置(毫秒) */
     void setDataSource(String url, Map<String, String> headers, long startPosMs);
 

@@ -7,6 +7,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.22 2026-12-19  详情页小窗与全屏共用同一个播放器(切换零重建/零缓冲), 新增 ffmpeg 音频软解
+//                     (AC-3/E-AC3/DTS 音轨不再整片切 IJK), 返回小窗继续播不重新起播
 //  1.2.21 2026-12-19  播放流畅度对齐影视仓: 缓冲水位 15s→45s、卡顿恢复等待 3s→5s、解码失败自动回退,
 //                     新增画中画小窗(离开播放页不销毁播放器, 回全屏零缓冲)
 //  1.2.20 2026-12-19  接口源按需精简: 只保留内置聚合源 + 饭太硬/影视仓 两个 TVBox 源(下架集结、gao 等),
@@ -46,8 +48,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10221
-def appVersionName = '1.2.21'
+def appVersionCode = 10222
+def appVersionName = '1.2.22'
 def apkBaseName = 'ming-tv'
 
 android {
@@ -129,6 +131,10 @@ dependencies {
     implementation 'io.github.carguo:gsyvideoplayer-armv7a:13.2.1'
     implementation 'io.github.carguo:gsyvideoplayer-arm64:13.2.1'
     implementation 'io.github.carguo:gsyvideoplayer-x64:13.2.1'
+
+    // 音频软解兜底(对齐影视仓): AC-3 / E-AC3 / DTS 等电视盒子没有硬解的音轨,
+    // 用 nextlib 内置的 ffmpeg(FfmpegAudioRenderer) 软解, 不再为了有声音整片切到 IJK
+    implementation 'com.github.anilbeesetti.nextlib:nextlib-media3ext:0.7.1'
 
     // 网络与解析
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'

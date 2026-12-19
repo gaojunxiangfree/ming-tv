@@ -58,6 +58,27 @@ public class ExoKernel implements PlayerKernel {
 
     @Override
     public void init(Context ctx, ViewGroup container) {
+        if (player == null) createPlayer(ctx);
+        attachView(container);
+    }
+
+    /**
+     * 把渲染视图挂到容器上.
+     * 播放引擎只创建一次, 详情页小窗 / 全屏页各自挂一个 PlayerView 到同一个引擎,
+     * 切换页面时只换渲染视图, 解码器与已下载缓冲保留 —— 影视仓小窗↔全屏零缓冲就是这个原理.
+     */
+    @Override
+    public void attachView(ViewGroup container) {
+        if (container == null) return;
+        Context ctx = container.getContext();
+        if (player == null) createPlayer(ctx);
+        // 已经挂在同一个容器上: 只确保播放器绑定正确, 不重建视图(避免播放中花屏)
+        if (playerView != null && playerView.getParent() == container) {
+            playerView.setPlayer(player);
+            return;
+        }
+        detachView();
+        // 跨页面复用时必须用当前页面的 Context 重建 PlayerView: 旧视图的 Context 已随旧页面失效
         // 渲染方式: 设置页/播放页 K_RENDER 决定 TextureView / SurfaceView.
         // 默认 SurfaceView: TextureView 在多数电视/盒子上会把 HDR/广色域片源显示得发暗
         // (直播走 SurfaceView 所以色彩正常, 点播用 TextureView 于是"电影偏暗"),
@@ -76,7 +97,23 @@ public class ExoKernel implements PlayerKernel {
                 applyResizeMode(lastVideoW, lastVideoH, lastVideoPar);
             }
         });
+        playerView.setPlayer(player);
+        applyResizeMode(lastVideoW, lastVideoH, lastVideoPar);
+    }
 
+    /** 摘下渲染视图但保留播放引擎(页面退出时用, 播放器继续存在供下一个页面接管) */
+    @Override
+    public void detachView() {
+        if (playerView == null) return;
+        playerView.setPlayer(null);
+        if (playerView.getParent() instanceof ViewGroup) {
+            ((ViewGroup) playerView.getParent()).removeView(playerView);
+        }
+        playerView = null;
+    }
+
+    /** 创建播放引擎(只创建一次, 详情页小窗与全屏页共用同一个实例) */
+    private void createPlayer(Context ctx) {
         // 创建 ExoPlayer, 使用 OkHttp DataSource 支持自定义 headers 和 UA,
         // 使用 DefaultTrackSelector 支持多码率清晰度切换
         trackSelector = new DefaultTrackSelector(ctx);
@@ -101,16 +138,37 @@ public class ExoKernel implements PlayerKernel {
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         // 解码失败自动回退: 4K HEVC/AV1 硬解不支持时自动换下一组解码器, 而不是直接黑屏报错
+        // 音频软解兜底(对齐影视仓 5.x 的 FfmpegAudioRenderer 做法):
+        // 不少 4K/蓝光源音轨是 AC-3 / E-AC3 / DTS, 电视盒子没有对应硬解时会整片无声,
+        // 这里在硬解音频渲染器之后追加 ffmpeg 音频渲染器, 硬解不支持时自动改为软解.
         androidx.media3.exoplayer.DefaultRenderersFactory renderersFactory =
-                new androidx.media3.exoplayer.DefaultRenderersFactory(ctx)
-                        .setEnableDecoderFallback(true);
+                new androidx.media3.exoplayer.DefaultRenderersFactory(ctx) {
+                    @Override
+                    protected void buildAudioRenderers(Context context, int extensionRendererMode,
+                            androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector,
+                            boolean enableDecoderFallback,
+                            androidx.media3.exoplayer.audio.AudioSink audioSink,
+                            android.os.Handler eventHandler,
+                            androidx.media3.exoplayer.audio.AudioRendererEventListener eventListener,
+                            java.util.ArrayList<androidx.media3.exoplayer.Renderer> out) {
+                        super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector,
+                                enableDecoderFallback, audioSink, eventHandler, eventListener, out);
+                        try {
+                            // 追加在最后: 硬解能播时仍优先硬解(省电、延迟低), 只有硬解不支持才轮到软解
+                            out.add(new io.github.anilbeesetti.nextlib.media3ext.ffdecoder
+                                    .FfmpegAudioRenderer(eventHandler, eventListener, audioSink));
+                            android.util.Log.i("ExoKernel", "ffmpeg 音频软解已启用");
+                        } catch (Throwable t) {
+                            android.util.Log.w("ExoKernel", "ffmpeg 音频软解不可用: " + t);
+                        }
+                    }
+                }.setEnableDecoderFallback(true);
         player = new ExoPlayer.Builder(ctx, renderersFactory)
                 .setTrackSelector(trackSelector)
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(ctx)
                         .setDataSourceFactory(new AdFilterDataSource.Factory(dataSourceFactory)))
                 .build();
-        playerView.setPlayer(player);
         // 拖动进度条时按最近关键帧定位: 不必解码到精确帧, 进度跳转明显更快
         player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC);
         // 耳机拔出自动暂停, 避免外放突响
@@ -437,16 +495,15 @@ public class ExoKernel implements PlayerKernel {
 
     @Override
     public void release() {
+        detachView();
         if (player != null) {
             player.release();
             player = null;
         }
-        if (playerView != null) {
-            playerView.setPlayer(null);
-            if (playerView.getParent() instanceof ViewGroup) {
-                ((ViewGroup) playerView.getParent()).removeView(playerView);
-            }
-            playerView = null;
-        }
+    }
+
+    @Override
+    public boolean isSharedEngine() {
+        return true;
     }
 }

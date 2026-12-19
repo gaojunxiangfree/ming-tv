@@ -60,6 +60,12 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
 
     private FrameLayout playerContainer;
     private PlayerKernel kernel;
+    /** 是否接管了详情页小窗的共享播放器(进入全屏时不重建解码器, 直接续播已缓冲的画面) */
+    private boolean adoptedKernel;
+    /** 详情页要求复用共享播放器 */
+    private boolean reuseSharedPlayer;
+    /** 首次进入时是否还需要"直接续播共享播放器"(刷新/换集后要重新解析, 置 false) */
+    private boolean sessionResumePending;
     /** 当前内核类型(exo/ijk), 用于失败自动回退 */
     private String currentKernel = PrefUtils.PLAYER_EXO;
     /** 最近一次播放信息, 用于内核失败时切换内核重试 */
@@ -255,6 +261,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         vod = (Vod) getIntent().getSerializableExtra("vod");
         flag = getIntent().getStringExtra("flag");
         index = getIntent().getIntExtra("index", 0);
+        reuseSharedPlayer = getIntent().getBooleanExtra("reusePlayer", false);
         if (vod == null) { finish(); return; }
         // siteKey 是 transient 字段, vod 经 Intent 序列化后会丢失,
         // 优先使用 DetailActivity 单独传递的 siteKey extra
@@ -359,7 +366,11 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         btnP2P.setOnClickListener(v -> showP2PDialog());
         applyP2PState();
         // 刷新: 重新解析并重放当前集(从当前位置)
-        btnRefresh.setOnClickListener(v -> { pendingPos = kernel != null ? kernel.getPosition() : 0; playCurrent(); });
+        btnRefresh.setOnClickListener(v -> {
+            sessionResumePending = false; // 刷新要重新解析地址, 不能复用共享播放器
+            pendingPos = kernel != null ? kernel.getPosition() : 0;
+            playCurrent();
+        });
         // 重播: 从 0 重新播放当前集
         btnReplay.setOnClickListener(v -> {
             if (kernel != null) kernel.seekTo(0);
@@ -468,6 +479,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         episodeAdapter.submit(episodes, index);
         episodeAdapter.setOnClick((i, ep) -> {
             index = i;
+            sessionResumePending = false;
             episodeAdapter.setSelected(i);
             // 选完自动收起面板, 回到播放画面
             hideEpisodePanel();
@@ -481,6 +493,11 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         playCurrent();
         // 初始显示控制层, 播放开始后自动隐藏
         showControls();
+    }
+
+    /** 会话身份: 站点|影片, 与线路/集号一起判断"是不是同一集" */
+    private String vodKey() {
+        return (site == null ? "" : site.getKey()) + "|" + (vod == null ? "" : vod.vod_id);
     }
 
     private Site findSite(String key) {
@@ -499,11 +516,25 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     }
 
     private void initPlayer() {
-        // 根据 PrefUtils 选择内核: exo / ijk (硬解/软解)
-        String playerType = PrefUtils.get(PrefUtils.K_PLAYER, PrefUtils.PLAYER_EXO);
-        currentKernel = playerType;
-        kernel = createKernel(PrefUtils.PLAYER_IJK.equals(playerType));
-        kernel.init(this, playerContainer);
+        // 复用详情页小窗的共享播放器: 引擎、解码器、已下载缓冲都是同一份,
+        // 画面直接接过来就能继续播 —— 影视仓"小窗→全屏不带一丝卡顿"的关键.
+        PlayerSession session = PlayerSession.get();
+        if (reuseSharedPlayer && session.matches(vodKey(), flag, index)
+                && session.kernel() instanceof ExoKernel) {
+            kernel = session.kernel();
+            adoptedKernel = true;
+            sessionResumePending = true;
+            currentKernel = PrefUtils.PLAYER_EXO;
+            kernel.attachView(playerContainer);
+            android.util.Log.i("PlayActivity", "adopt shared player index=" + index
+                    + " pos=" + kernel.getPosition());
+        } else {
+            // 根据 PrefUtils 选择内核: exo / ijk (硬解/软解)
+            String playerType = PrefUtils.get(PrefUtils.K_PLAYER, PrefUtils.PLAYER_EXO);
+            currentKernel = playerType;
+            kernel = createKernel(PrefUtils.PLAYER_IJK.equals(playerType));
+            kernel.init(this, playerContainer);
+        }
         // 恢复上次倍速
         float saved = loadSpeed();
         speedIndex = 2;
@@ -540,7 +571,13 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             if (kernel.isPlaying()) pendingPlaying = true;
         }
         if (kernel != null) {
-            kernel.release();
+            if (adoptedKernel) {
+                // 换内核/换渲染方式必须重建引擎: 共享会话作废(返回详情页后小窗会重新起播)
+                PlayerSession.get().release();
+                adoptedKernel = false;
+            } else {
+                kernel.release();
+            }
             kernel = null;
         }
         kernel = createKernel(PrefUtils.PLAYER_IJK.equals(currentKernel));
@@ -1681,6 +1718,22 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         outroSkipSec = PrefUtils.getInt(PrefUtils.outroKey(vod.vod_id, flag, index), 0);
         updateIntroOutroButtons();
 
+        // 共享播放器: 地址就是小窗已经缓冲好的这一集, 直接从当前进度继续播,
+        // 不重新解析地址、不重新 prepare —— 小窗点进全屏时画面是连续的
+        PlayerSession session = PlayerSession.get();
+        if (adoptedKernel && sessionResumePending && kernel != null
+                && session.matches(vodKey(), flag, index) && session.url() != null) {
+            sessionResumePending = false;
+            pendingUrl = session.url();
+            pendingHeaders = session.headers();
+            pendingPos = kernel.getPosition();
+            kernelFellBack = false;
+            playingState = kernel.isPlaying();
+            kernel.play();
+            android.util.Log.i("PlayActivity", "playCurrent: 复用共享播放器 pos=" + pendingPos);
+            return;
+        }
+
         // 恢复历史进度; 若外部(小窗预览进全屏)传入 startPos 则优先从中续播
         long startPos = getIntent().getLongExtra("startPos", 0);
         if (startPos <= 0) {
@@ -1773,6 +1826,10 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 playingState = false; // 新片源加载: 重置播放状态, 按钮先显示"播放"
                 hidePlayStateIcon();  // 切换集时清掉上一集残留的中央状态图标
                 kernel.setDataSource(fUrl, fHeaders, fPos);
+                if (adoptedKernel && PlayerSession.get().hasKernel()) {
+                    // 切集/换线后同步会话身份与地址: 返回详情页时小窗还能接着这台播放器播
+                    PlayerSession.get().retarget(vodKey(), flag, index, fUrl, fHeaders);
+                }
             });
         });
     }
@@ -1897,7 +1954,11 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         }
         saveHistory();
         // 进画中画时不能暂停: 小窗要继续播, 否则回来还得重新缓冲
-        if (kernel != null && !pipRequested && !inPip()) kernel.pause();
+        if (kernel != null && !pipRequested && !inPip()) {
+            kernel.pause();
+            // 共享播放器: 只摘下画面(引擎和缓冲保留), 回全屏/详情页小窗都能直接接管
+            if (adoptedKernel) kernel.detachView();
+        }
         posHandler.removeCallbacks(posTicker);
         hideHandler.removeCallbacks(hideRunnable);
         hideHandler.removeCallbacks(hideGestureRunnable);
@@ -1907,6 +1968,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     protected void onResume() {
         super.onResume();
         if (!inPip()) pipRequested = false;
+        // 共享播放器在 onPause 时摘下了画面, 回到本页要重新挂上(否则只有声音没有画面)
+        if (kernel != null && playerContainer != null) kernel.attachView(playerContainer);
         posHandler.postDelayed(posTicker, 200);
     }
 
@@ -1955,7 +2018,21 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         alive = false;
         hideHandler.removeCallbacks(hideRunnable);
         hideHandler.removeCallbacks(hideGestureRunnable);
-        if (kernel != null) kernel.release();
+        if (kernel != null) {
+            PlayerSession session = PlayerSession.get();
+            if (adoptedKernel && session.handedOver) {
+                // 详情页小窗已经把播放器接回去了: 这里什么都不做, 让它继续播
+            } else if (adoptedKernel && session.hasKernel() && session.ownerAlive) {
+                // 共享播放器交还详情页: 只暂停+摘画面, 不释放(回小窗零缓冲)
+                lastPlayPosition = kernel.getPosition();
+                lastPlayIndex = index;
+                kernel.pause();
+                kernel.detachView();
+            } else {
+                if (adoptedKernel) session.clear();
+                kernel.release();
+            }
+        }
     }
 
     private void saveHistory() {

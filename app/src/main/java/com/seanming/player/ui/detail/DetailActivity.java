@@ -31,6 +31,7 @@ import com.seanming.player.ui.play.ExoKernel;
 import com.seanming.player.ui.play.IjkKernel;
 import com.seanming.player.ui.play.PlayActivity;
 import com.seanming.player.ui.play.PlayerKernel;
+import com.seanming.player.ui.play.PlayerSession;
 import com.seanming.player.ui.play.PlayUrlResolver;
 import com.seanming.player.util.ThreadUtils;
 import com.seanming.player.util.ScreenUtil;
@@ -175,6 +176,8 @@ public class DetailActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_detail);
+        // 本页是共享播放器的归属页面: 全屏页退出后才由这里负责释放
+        PlayerSession.get().ownerAlive = true;
         adaptLayoutForPortrait();
         ScreenUtil.applyTvTextSizes(findViewById(android.R.id.content));
 
@@ -256,11 +259,10 @@ public class DetailActivity extends AppCompatActivity {
         // 离开详情页(如进入全屏播放): 记录小窗播放状态并暂停.
         // 注意: 不能只判断 previewStarted —— 小窗还在缓冲/准备阶段时它仍是 false,
         // 此时若不暂停, 小窗会继续在后台出声, 与全屏播放叠在一起.
-        if (previewKernel != null) {
-            if (!openingFullscreen) {
-                previewWasPlaying = previewKernel.isPlaying();
-                previewPausePos = previewKernel.getPosition();
-            }
+        // 进入全屏时例外: 播放器已移交给全屏页(同一个引擎), 这里暂停会把全屏播放一起停掉.
+        if (previewKernel != null && !openingFullscreen) {
+            previewWasPlaying = previewKernel.isPlaying();
+            previewPausePos = previewKernel.getPosition();
             previewKernel.pause();
         }
         // 全屏播放期间小窗已被释放, 不再做后台定位预缓冲
@@ -328,16 +330,49 @@ public class DetailActivity extends AppCompatActivity {
         previewPendingPlay = false;
         previewPausePos = Math.max(0, playedPos);
         android.util.Log.i("DetailActivity", "return from player: index=" + target + " pos=" + playedPos);
-        // 全新创建小窗: 旧实例已在进入全屏时释放, 这里只会有一个播放器
+        // 共享播放器: 全屏页把同一个引擎交还回来, 直接把画面接回小窗继续播, 零缓冲、零重建
+        PlayerSession session = PlayerSession.get();
+        if (session.matches(vodKey(), currentFlag, target)
+                && session.kernel() instanceof ExoKernel) {
+            previewKernel = session.kernel();
+            previewUrl = session.url();
+            previewHeaders = session.headers();
+            previewEpisodeIndex = target;
+            previewFellBack = false;
+            session.handedOver = true;
+            previewKernel.attachView(previewFrame);
+            attachPreviewListener();
+            long cur = previewKernel.getPosition();
+            if (playedPos > 0 && Math.abs(playedPos - cur) > 2000) previewKernel.seekTo(playedPos);
+            // 返回详情页就是要继续看: 直接续播(缓冲还在, 不会重新起播/卡顿)
+            previewKernel.play();
+            previewStarted = true;
+            previewPendingPlay = false;
+            android.util.Log.i("DetailActivity", "return from player: 接回共享播放器 index="
+                    + target + " pos=" + cur);
+            return;
+        }
         startPreview(target, Math.max(0, playedPos));
     }
 
     @Override
     protected void onDestroy() {
         previewSyncHandler.removeCallbacks(previewSyncRunnable);
-        if (previewKernel != null) {
+        PlayerSession session = PlayerSession.get();
+        boolean sharedWithPlayer = previewKernel != null && previewKernel == session.kernel();
+        if (sharedWithPlayer && PlayActivity.alive) {
+            // 全屏页还在用这台播放器(非正常返回/多任务切换): 不能在这里释放,
+            // 只交出归属, 由全屏页退出时负责释放
+            session.ownerAlive = false;
+            previewKernel = null;
+        } else if (previewKernel != null) {
             previewKernel.release();
             previewKernel = null;
+            session.clear();
+            session.ownerAlive = false;
+        } else {
+            session.clear();
+            session.ownerAlive = false;
         }
         super.onDestroy();
     }
@@ -369,6 +404,8 @@ public class DetailActivity extends AppCompatActivity {
     private void startPreview(final int index, final long startPos) {
         if (previewFrame == null || currentEpisodes.isEmpty()) return;
         final int safeIndex = Math.max(0, Math.min(index, currentEpisodes.size() - 1));
+        // 会话里已经是这一集(如全屏页刚返回): 直接把共享播放器接回小窗, 不重新解析/不重建解码器
+        if (reuseSessionPreview(safeIndex, startPos)) return;
         final Vod.Episode ep = currentEpisodes.get(safeIndex);
         final String flag = currentFlag;
         // 代次: 切线路/选集会再次调用本方法, 旧请求晚回来时直接丢弃,
@@ -402,14 +439,22 @@ public class DetailActivity extends AppCompatActivity {
                 if (openingFullscreen || fullscreenActive) return;
                 tvPreviewHint.setVisibility(View.GONE);
                 if (previewKernel != null) {
-                    previewKernel.release();
+                    if (previewKernel == PlayerSession.get().kernel()) {
+                        // 共享引擎: 交给会话统一释放, 避免释放后会话仍指向已死的实例
+                        PlayerSession.get().release();
+                    } else {
+                        previewKernel.release();
+                    }
                     previewKernel = null;
                 }
+                PlayerSession.get().clear();
                 previewFellBack = false;
                 previewStarted = false;
                 previewPendingPlay = false;
                 previewKernel = new ExoKernel();
                 previewKernel.init(DetailActivity.this, previewFrame);
+                // 登记到共享会话: 全屏页可以直接接管这个已缓冲的播放器
+                PlayerSession.get().bind(previewKernel, vodKey(), flag, safeIndex, fUrl, fHeaders);
                 attachPreviewListener();
                 previewKernel.setDataSource(fUrl, fHeaders, startPos);
                 android.util.Log.i("DetailActivity", "preview create: index=" + safeIndex
@@ -451,6 +496,8 @@ public class DetailActivity extends AppCompatActivity {
                     previewKernel.release();
                     previewKernel = null;
                 }
+                // IJK 无法跨页面复用, 会话作废(全屏页会自己重新起播)
+                PlayerSession.get().clear();
                 android.util.Log.i("DetailActivity", "preview 回退 IJK 软解: " + message);
                 previewKernel = new IjkKernel(false);
                 previewKernel.init(DetailActivity.this, previewFrame);
@@ -472,9 +519,14 @@ public class DetailActivity extends AppCompatActivity {
     private void refreshPreview() {
         previewGen++;                    // 让还在路上的旧解析结果失效, 避免起两个小窗播放器
         if (previewKernel != null) {
-            previewKernel.release();
+            if (previewKernel == PlayerSession.get().kernel()) {
+                PlayerSession.get().release();
+            } else {
+                previewKernel.release();
+            }
             previewKernel = null;
         }
+        PlayerSession.get().clear();
         previewStarted = false;
         previewPausePos = 0;
         previewWasPlaying = false;
@@ -485,6 +537,41 @@ public class DetailActivity extends AppCompatActivity {
         // 默认小窗自动播放(无文字); 解析失败时由 startPreview 自行提示
         tvPreviewHint.setVisibility(View.GONE);
         if (!currentEpisodes.isEmpty()) startPreview(previewIndex());
+    }
+
+    /** 会话身份: 站点|影片, 与线路/集号一起判断"是不是同一集" */
+    private String vodKey() {
+        return (site == null ? "" : site.getKey()) + "|" + (vod == null ? "" : vod.vod_id);
+    }
+
+    /** 会话里已经是这一集时, 直接把共享播放器接回小窗(不重建解码器, 不重新缓冲) */
+    private boolean reuseSessionPreview(int index, long startPos) {
+        PlayerSession session = PlayerSession.get();
+        if (!session.matches(vodKey(), currentFlag, index)) return false;
+        if (!(session.kernel() instanceof ExoKernel)) return false;
+        if (previewFrame == null) return false;
+        previewKernel = session.kernel();
+        previewUrl = session.url();
+        previewHeaders = session.headers();
+        previewEpisodeIndex = index;
+        previewFellBack = false;
+        previewKernel.attachView(previewFrame);
+        attachPreviewListener();
+        long cur = previewKernel.getPosition();
+        if (startPos > 0 && Math.abs(startPos - cur) > 1500) previewKernel.seekTo(startPos);
+        // 全屏页还在前台时不能起播(否则与全屏叠音)
+        boolean canPlay = foreground && !PlayActivity.alive
+                && !openingFullscreen && !fullscreenActive;
+        if (canPlay) {
+            previewKernel.play();
+            previewStarted = true;
+        } else {
+            previewKernel.pause();
+            previewPendingPlay = true;
+        }
+        tvPreviewHint.setVisibility(View.GONE);
+        android.util.Log.i("DetailActivity", "preview 复用共享播放器: index=" + index + " pos=" + cur);
+        return true;
     }
 
     private Site findSite(String key) {
@@ -856,22 +943,31 @@ public class DetailActivity extends AppCompatActivity {
         if (openingFullscreen) return;
         openingFullscreen = true;
         fullscreenActive = true;
-        // 关键: 进入全屏前彻底释放小窗播放器(不是仅暂停).
-        // 只 pause 的话, 解析回调晚到的旧小窗/回退内核仍可能起播, 与全屏叠成两路声音;
-        // 释放后由 onActivityResult 用新实例在结束位置重建, 全程只有一个播放器.
-        previewGen++;                    // 作废还在路上的小窗解析请求
+        // 作废还在路上的小窗解析请求: 否则晚到的回调会再建一个播放器, 与全屏叠成两路声音
+        previewGen++;
+        // 共享播放器: 若小窗里正是这一集, 只暂停并摘下画面, 引擎与已缓冲的分片留给全屏页接管
+        // (影视仓"小窗→全屏"零缓冲就是靠这一点); 换集时地址不同, 只能释放后重新起播.
+        boolean sharePlayer = previewKernel != null
+                && previewKernel.isSharedEngine()
+                && PlayerSession.get().matches(vodKey(), currentFlag, index);
         if (previewKernel != null) {
             if (!previewWasPlaying) {
                 previewWasPlaying = previewKernel.isPlaying();
                 long pos = previewKernel.getPosition();
                 if (pos > 0) previewPausePos = pos;
             }
-            previewKernel.release();
-            previewKernel = null;
+            if (sharePlayer) {
+                previewKernel.pause();
+                previewKernel.detachView();
+            } else {
+                previewKernel.release();
+                previewKernel = null;
+                PlayerSession.get().clear();
+            }
         }
         previewStarted = false;
         previewPendingPlay = false;
-        android.util.Log.i("DetailActivity", "enter fullscreen: release preview, index=" + index);
+        android.util.Log.i("DetailActivity", "enter fullscreen: share=" + sharePlayer + " index=" + index);
         Intent i = new Intent(this, PlayActivity.class);
         i.putExtra("vod", vod);
         // siteKey 是 transient 字段, Intent 序列化 vod 时会丢失,
@@ -879,6 +975,8 @@ public class DetailActivity extends AppCompatActivity {
         i.putExtra("siteKey", site.getKey());
         i.putExtra("flag", currentFlag);
         i.putExtra("index", index);
+        // 小窗播放器已缓冲好当前集: 通知全屏页直接接管这台播放器(不重新解析/不重新缓冲)
+        i.putExtra("reusePlayer", sharePlayer);
         // 从小窗预览进入全屏时, 带上小窗已播位置; 换集时不能带(位置是另一集的)
         if (previewPausePos > 0 && index == previewEpisodeIndex) {
             i.putExtra("startPos", previewPausePos);
