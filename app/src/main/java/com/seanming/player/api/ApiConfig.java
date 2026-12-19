@@ -64,14 +64,14 @@ public class ApiConfig {
      * 内置源站点迁移后, 老用户升级会自动替换, 不需要手动删源/重加.
      */
     private static final String[][] DEAD_SOURCE_REPLACEMENTS = {
-            // 饭太硬: 原域名被防爬页接管, 官网给出的备用地址(图片伪装配置)
-            {"http://www.xn--sss604efuw.cc/tv",
-                    "http://www.xn--sss604efuw.net/tv"},
-            {"http://www.xn--sss604efuw.cc",
-                    "http://www.xn--sss604efuw.net/tv"},
-            // 影视仓(tvbox.* 与 9280 三代接口): 站点大多失效/无分类, 直接移除
-            {"http://tvbox.xn--4kq62z5rby2qupq9ub.top/", null},
-            {"http://tvbox.xn--4kq62z5rby2qupq9ub.top", null},
+            // 1.2.20: 接口源只保留 饭太硬(.cc)/影视仓, 其余旧 TVBox 源全部下架
+            {"http://www.xn--sss604efuw.net/tv", null},
+            {"http://www.xn--sss604efuw.net", null},
+            {"http://www.xn--sss604efuw.art/tv", null},
+            {"http://www.xn--sss604efuw.art", null},
+            {"https://cdn09022024.gitlink.org.cn/api/v1/repos/xxooo/in/raw/in.bmp", null},
+            {"https://raw.githubusercontent.com/gaotianliuyun/gao/master/0826.json", null},
+            {"https://jijietvbox.lol/jieTVbox/jieluntan.json", null},
             {"https://9280.kstore.vip/aiwex.json", null},
             {"https://9280.kstore.space/aiwex.json", null},
             {"https://9280.kstore.vip/newwex.json", null},
@@ -85,7 +85,7 @@ public class ApiConfig {
     };
 
     /** 内置源列表版本: 地址有迁移时 +1, 用于给老用户做一次失效地址替换 */
-    private static final int BUILTIN_SOURCE_VERSION = 5;
+    private static final int BUILTIN_SOURCE_VERSION = 6;
     private static final String K_BUILTIN_SOURCE_VERSION = "builtin_source_version";
 
     /** 死链替换: 返回替换后的地址, null 表示该源已废弃需移除, 原样返回表示无需处理 */
@@ -100,33 +100,22 @@ public class ApiConfig {
 
     /**
      * 内置可切换接口源: 首次启动预置到多源列表, 设置页可点击切换 / 长按删除.
-     * 2026-11 实测: 原 饭太硬 www.xn--sss604efuw.cc/tv 与 菜妮丝 tv.xn--yhqu5zs87a.top 已失效
-     * (前者返回防爬 HTML, 后者变成 App 下载页), 已换成官网给出的新地址;
-     * 影视仓 tvbox.* / 9280 三代接口站点大多无分类, 已整体下架;
-     * 饭太硬为图片伪装接口(见 normalizeConfig), spider 相对地址(./xxx)会按接口地址自动补全.
-     * 2026-12 实测: 肥猫接口已改为加密二进制, 本应用无法解析, 已下架;
-     * 新增 gao 仓库的"叨观荐影"单仓接口(51 个站点, 含 csp_* jar 爬虫), 实测 豆豆 等站点可正常出片.
-     * 0825(2.7MB 大 jar)/0827(站点大面积失效)实测不可用, 未内置.
+     * 1.2.20: 按用户要求只保留 内置聚合源 + 实测可用的 TVBox 源, 其余 TVBox 源(集结/gao 等)全部下架:
+     *  - 饭太硬 http://www.xn--sss604efuw.cc/tv: 图片伪装配置(JPEG + base64, 见 normalizeConfig),
+     *    实测 0.7s 拿到 49 个 jar 站点(展示 44 个), 首页 0.3s 出内容, 播放 1080p 正常.
+     *    注意必须用 okhttp UA, 浏览器 UA 会被换成防爬 HTML.
+     *  - 影视仓 http://tvbox.xn--4kq62z5rby2qupq9ub.top/: 明文 JSON, 实测 0.4s, 97 个站点(展示 89 个),
+     *    spider jar 1.07MB 秒下, 播放 1080p 正常.
+     * 未内置(实测不可用):
+     *  - fty.xxooo.cf: 域名 NXDOMAIN, 任何 DNS 都解析不到;
+     *  - cdn.qiaoji8.com: CNAME 指向的七牛域名没有 A 记录, 主站只返回建站 HTML;
+     *  - yoursmile66/TVBox 的 XC.json: 加密配置本身已支持(见 decryptHexConfig), 但其 Yoursmile.jar
+     *    在第三方播放器里会主动 System.exit(进程直接被杀, 实测两次), 不能作为内置源.
      */
     private static final String[] BUILTIN_SOURCES = {
-            IOS_API_URL,                                                            // 内置聚合源(9 个实测可用的 CMS 直连源)
-            "http://www.xn--sss604efuw.net/tv",                                     // 饭太硬·官方新地址(49 站点 + 5 直播, 实测 0.6s)
-            "http://www.xn--sss604efuw.art/tv",                                     // 饭太硬·备用地址
-            "https://cdn09022024.gitlink.org.cn/api/v1/repos/xxooo/in/raw/in.bmp",  // 饭太硬·gitlink 镜像(图片伪装)
-            "https://raw.githubusercontent.com/gaotianliuyun/gao/master/0826.json",  // TVBox·叨观荐影仓(jar 爬虫/网盘/直播聚合)
-            "https://jijietvbox.lol/jieTVbox/jieluntan.json",                       // 集结TVBox·影视源合集(192 站点 + 38 直播, 实测 3.3s)
-    };
-
-    /** 1.2.12 新增的 TVBox 接口源: 老用户升级后补一次(删除过的不再复活) */
-    private static final String[] EXTRA_API_SOURCES = {
-            "https://raw.githubusercontent.com/gaotianliuyun/gao/master/0826.json",
-    };
-
-    /** 1.2.15 新增的 TVBox 接口源(实测可用): 老用户升级后补一次 */
-    private static final String[] EXTRA_API_SOURCES_1215 = {
-            "http://www.xn--sss604efuw.net/tv",
-            "http://www.xn--sss604efuw.art/tv",
-            "https://jijietvbox.lol/jieTVbox/jieluntan.json",
+            IOS_API_URL,                                                   // 内置聚合源(10 个实测可用的 CMS 直连源)
+            "http://www.xn--sss604efuw.cc/tv",                             // 饭太硬(图片伪装配置, 44 个 jar 站点)
+            "http://tvbox.xn--4kq62z5rby2qupq9ub.top/",                     // 影视仓(明文 JSON, 89 个 jar 站点)
     };
 
     /**
@@ -201,6 +190,8 @@ public class ApiConfig {
         String trimmed = body.trim();
         String stripped = stripComments(trimmed);
         if (stripped.startsWith("{")) return stripped;
+        String decrypted = decryptHexConfig(trimmed);
+        if (decrypted != null) return decrypted;
         java.util.regex.Matcher m = B64_PATTERN.matcher(body);
         String best = null;
         while (m.find()) {
@@ -219,6 +210,67 @@ public class ApiConfig {
             } catch (Throwable ignored) {}
         }
         return stripped;
+    }
+
+    /**
+     * 十六进制 + AES-128-CBC 加密配置(如 yoursmile66/TVBox 的 XC.json)解密.
+     *
+     * 文件本身是一整串 hex, 解码成文本后结构为:
+     *   "$#&lt;密钥&gt;#$" + 若干字节 + 密文 + "." + 13 位时间戳
+     * 规则(与各 TVBox 分支一致):
+     *   密钥 = "$#" 与 "#$" 之间的文本, 不足 16 位用 '0' 补齐;
+     *   IV   = 整个解码文本最后 13 个字符, 不足 16 位用 '0' 补齐;
+     *   密文 = hex 文本从 "2324" 之后开始, 到末尾往前 26 个字符为止(即去掉尾部时间戳等元数据).
+     * 解析失败返回 null, 交给后续的 base64/明文逻辑处理.
+     */
+    private static String decryptHexConfig(String content) {
+        if (content == null || !content.startsWith("2423")) return null;
+        try {
+            int marker = content.indexOf("2324");
+            if (marker < 0 || content.length() < 64) return null;
+            String hexCipher = content.substring(marker + 4, content.length() - 26);
+            if (hexCipher.isEmpty() || hexCipher.length() % 32 != 0) return null;
+            String text = new String(hexToBytes(content.substring(0, content.length() / 2 * 2)),
+                    java.nio.charset.StandardCharsets.UTF_8).toLowerCase();
+            int keyStart = text.indexOf("$#");
+            int keyEnd = text.indexOf("#$");
+            if (keyStart < 0 || keyEnd <= keyStart) return null;
+            String key = padTo16(text.substring(keyStart + 2, keyEnd));
+            String iv = padTo16(text.substring(Math.max(0, text.length() - 13)));
+            javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE,
+                    new javax.crypto.spec.SecretKeySpec(
+                            key.getBytes(java.nio.charset.StandardCharsets.UTF_8), "AES"),
+                    new javax.crypto.spec.IvParameterSpec(
+                            iv.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            String json = new String(cipher.doFinal(hexToBytes(hexCipher)),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            String jsonStripped = stripComments(json.trim());
+            if (jsonStripped.startsWith("{")) {
+                android.util.Log.i("ApiConfig", "decrypted hex+aes config, len=" + jsonStripped.length());
+                return jsonStripped;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    /** 补齐到 16 字节(不足补 '0'), 供 AES 密钥/IV 使用 */
+    private static String padTo16(String s) {
+        String v = s == null ? "" : s.trim();
+        if (v.length() >= 16) return v.substring(0, 16);
+        StringBuilder sb = new StringBuilder(v);
+        while (sb.length() < 16) sb.append('0');
+        return sb.toString();
+    }
+
+    /** hex 字符串转字节数组(长度按偶数截断) */
+    private static byte[] hexToBytes(String hex) {
+        int n = hex.length() / 2;
+        byte[] out = new byte[n];
+        for (int i = 0; i < n; i++) {
+            out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        }
+        return out;
     }
 
     /** 全局 spider jar 地址(可为 ;md5; 格式), 供 type=3 站点共用 */
@@ -614,22 +666,6 @@ public class ApiConfig {
                 PrefUtils.putBool(PrefUtils.K_IOS_SOURCE_SEEDED, true);
                 persistSources();
             }
-            // 1.2.12 新增的 TVBox 接口源对老用户补一次(已在列表中的不重复添加)
-            if (!PrefUtils.getBool(PrefUtils.K_EXTRA_API_SEEDED, false)) {
-                for (String u : EXTRA_API_SOURCES) {
-                    if (!apiSources.contains(u)) apiSources.add(u);
-                }
-                PrefUtils.putBool(PrefUtils.K_EXTRA_API_SEEDED, true);
-                persistSources();
-            }
-            // 1.2.15 新增的接口源(饭太硬新地址/集结合集)对老用户补一次
-            if (!PrefUtils.getBool(PrefUtils.K_EXTRA_API_SEEDED_1215, false)) {
-                for (String u : EXTRA_API_SOURCES_1215) {
-                    if (!apiSources.contains(u)) apiSources.add(u);
-                }
-                PrefUtils.putBool(PrefUtils.K_EXTRA_API_SEEDED_1215, true);
-                persistSources();
-            }
             // 当前激活地址不在列表时并入, 保证列表里一定能看到"当前"
             String cur = apiUrl;
             if (cur != null && !cur.isEmpty() && !cur.startsWith("assets:")) {
@@ -666,6 +702,15 @@ public class ApiConfig {
             apiSources.clear();
             apiSources.addAll(dedup);
             changed = true;
+        }
+        // 1.2.20: 接口源集合整体换新(只保留内置聚合源 + 用户指定的 3 个 TVBox 源),
+        // 老用户升级时补齐缺失的内置源; 已经手动删掉的不再复活(版本号只会迁移一次)
+        for (int i = BUILTIN_SOURCES.length - 1; i >= 0; i--) {
+            String u = BUILTIN_SOURCES[i];
+            if (!apiSources.contains(u)) {
+                apiSources.add(0, u);
+                changed = true;
+            }
         }
         PrefUtils.putInt(K_BUILTIN_SOURCE_VERSION, BUILTIN_SOURCE_VERSION);
         if (changed) persistSources();
@@ -902,11 +947,16 @@ public class ApiConfig {
             // 相对地址(./xxx)按接口地址补全, 让 ./lib/xxx.js、./jar/xxx.jar 这类站点可用
             site.setApi(resolveUrl(site.getApi(), baseUrl));
             site.setJar(resolveUrl(site.getJar(), baseUrl));
-            // 过滤不可切换源(changeable 显式为 0)和纯 jar 占位站点(api为空)
-            // 注意: TVBox 接口常省略 changeable 字段, 此时默认为可切换
-            boolean explicitNoChange = o.has("changeable") && o.get("changeable").getAsInt() == 0;
+            // 过滤不可用站点:
+            //  - api 为空的是纯 jar 占位站点, 保留下来也点不开
+            //  - api 指向 .js 的是 drpy2 脚本站点, 本应用的 JS 运行时跑不了
+            //  - 配置中心/我的网盘/本地文件/推送/Emby-Alist-WebDAV 这类不是影视内容页,
+            //    点开只会是空白或需要自己填配置, 统一跳过
+            // 注意: changeable=0 不再整体过滤 —— 饭太硬/影视仓这类 FongMi 系配置里
+            // 4K/秒播等主力站点全被标成 0(只是"不进切源栏"), 过滤掉会让 97 个站点只剩 3 个
             boolean noApi = site.getApi() == null || site.getApi().isEmpty();
-            if (explicitNoChange || noApi) continue;
+            if (noApi) continue;
+            if (isNonContentSite(site.getApi())) continue;
             // drpy JS 站点在 TVBox 接口里同样是 type=3, 但 api 指向 .js 文件:
             // 本应用的 JS 运行时只支持简单脚本, drpy2 无法运行, 直接跳过避免出现打不开的站点
             if (site.getType() == 3 && site.getApi() != null) {
@@ -1010,6 +1060,21 @@ public class ApiConfig {
     /** 该站点是否已被实测标记为慢站(爬虫 init 超过 10 秒), 见 SpiderLoader.loadJar */
     private static boolean isKnownSlowSite(Site s) {
         return "1".equals(PrefUtils.get("slow_spider_" + s.getKey(), ""));
+    }
+
+    /** 非影视内容类爬虫站点: 配置中心 / 我的网盘 / 本地文件 / 推送 / 需自行配置的 Emby-Alist-WebDAV */
+    private static final String[] NON_CONTENT_SITE_APIS = {
+            "configguard", "configcenter", "configamns", "mypan", "mydrive",
+            "localfile", "pushguard", "emby", "alist", "webdav", "diyvod",
+    };
+
+    private static boolean isNonContentSite(String api) {
+        if (api == null) return false;
+        String a = api.toLowerCase(java.util.Locale.ROOT);
+        for (String key : NON_CONTENT_SITE_APIS) {
+            if (a.contains(key)) return true;
+        }
+        return false;
     }
 
     /**

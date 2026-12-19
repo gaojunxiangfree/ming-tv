@@ -280,7 +280,15 @@ public class SpiderLoader {
                 // 兼容 assets/wexguard_v7.so、lib/armeabi-v7a/libX.so 等路径
                 String targetName = null;
                 String targetAbiDir = null;
-                if (name.startsWith("assets/") && name.endsWith(".so")) {
+                if (name.startsWith("assets/libs/")) {
+                    // assets/libs/<abi>/libxxx.so -> lib/<abi>/libxxx.so
+                    // (yoursmile66/TVBox 的 Yoursmile.jar 用这种布局, 不释放会让爬虫拿不到 native 直接退出)
+                    String[] parts = name.split("/");
+                    if (parts.length >= 4 && name.endsWith(".so")) {
+                        targetAbiDir = parts[2];
+                        targetName = parts[3];
+                    }
+                } else if (name.startsWith("assets/") && name.endsWith(".so")) {
                     // assets/wexguard_v7.so -> lib/armeabi-v7a/libwexguard.so
                     String base = new File(name).getName();
                     if (base.contains("_v7")) targetAbiDir = "armeabi-v7a";

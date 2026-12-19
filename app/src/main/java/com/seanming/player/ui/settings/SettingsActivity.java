@@ -174,8 +174,14 @@ public class SettingsActivity extends AppCompatActivity {
             empty.setTextColor(getColor(R.color.sm_text_dim));
             empty.setPadding(0, 6, 0, 6);
             apiSourcesContainer.addView(empty);
-            return;
         }
+        // 列表最前面放"+"按钮: 自己新增接口源(输入地址后立即保存并切换).
+        // 放最前面保证源再多也能一眼看到, 且不会被横向滚动挤出屏幕.
+        TextView add = (TextView) LayoutInflater.from(this).inflate(R.layout.item_tab, apiSourcesContainer, false);
+        add.setText("＋ 新增");
+        addFocus(add);
+        add.setOnClickListener(v -> showAddSourceDialog());
+        apiSourcesContainer.addView(add);
         String active = ApiConfig.get().getApiUrl();
         for (final String url : sources) {
             final boolean isActive = url.equals(active);
@@ -198,6 +204,44 @@ public class SettingsActivity extends AppCompatActivity {
             });
             apiSourcesContainer.addView(tv);
         }
+    }
+
+    /** 弹窗新增接口源: 输入地址后入库并立即切换生效 */
+    private void showAddSourceDialog() {
+        EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setHint("http://example.com/tvbox.json");
+        et.setText(etApiUrl.getText());
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        et.setPadding(pad, pad, pad, pad);
+        new AlertDialog.Builder(this)
+                .setTitle("新增接口源")
+                .setView(et)
+                .setPositiveButton("添加并切换", (d, w) -> {
+                    String url = et.getText().toString().trim();
+                    if (url.isEmpty()) {
+                        Toast.makeText(this, "请输入接口地址", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    etApiUrl.setText(url);
+                    tvApiStatus.setText("切换中: " + url);
+                    ApiConfig.get().addAndSelect(url, new ThreadUtils.Callback<Boolean>() {
+                        @Override
+                        public void onResult(Boolean ok) {
+                            Toast.makeText(SettingsActivity.this, "已新增并切换接口源", Toast.LENGTH_SHORT).show();
+                            refreshStatus();
+                            renderApiSources();
+                        }
+
+                        @Override
+                        public void onError(Throwable t) {
+                            tvApiStatus.setText("加载失败: " + t.getMessage());
+                            renderApiSources();
+                        }
+                    });
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** 切换到指定接口源并重新加载 */

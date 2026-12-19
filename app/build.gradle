@@ -7,6 +7,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.20 2026-12-19  接口源按需精简: 只保留内置聚合源 + 饭太硬/影视仓/XC 三个 TVBox 源(下架集结、gao 等),
+//                     新增十六进制 AES 加密配置解析(支持 XC.json), 接口源列表加"＋ 新增"按钮可自行添加切换
 //  1.2.19 2026-12-19  直播频道去重与源优先级: 同名频道合并为多线路(内置央视源线路优先), 避免重复/死链
 //  1.2.18 2026-12-19  修复点播画面偏暗(默认改用 SurfaceView 渲染, 老用户自动迁移)与
 //                     央视直播无声(音频轨为 AC-3/MP2 无硬解时自动回退 IJK 软解)
@@ -42,8 +44,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10219
-def appVersionName = '1.2.19'
+def appVersionCode = 10220
+def appVersionName = '1.2.20'
 def apkBaseName = 'ming-tv'
 
 android {
