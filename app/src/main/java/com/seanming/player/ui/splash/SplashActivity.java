@@ -38,6 +38,7 @@ public class SplashActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_splash);
+        migrateRenderMode();
 
         LinearLayout poemBox = findViewById(R.id.poemBox);
         boolean poemOn = !"0".equals(PrefUtils.get(PrefUtils.K_SPLASH_POEM_ON, "1"));
@@ -168,6 +169,19 @@ public class SplashActivity extends AppCompatActivity {
     }
 
     /** 把默认/自定义情话逐行填写到 poemBox(每行一个 TextView) */
+    /**
+     * 一次性迁移: 老版本默认用 TextureView 渲染, 在电视/盒子上会把 HDR/广色域片源
+     * 显示得发暗(直播用 SurfaceView 所以色彩正常). 1.2.18 起默认改为 SurfaceView,
+     * 这里把老用户残留的 "texture" 改过来, 之后用户在设置里手动改的态度仍然保留.
+     */
+    private void migrateRenderMode() {
+        if (PrefUtils.getBool("render_mode_migrated_1218", false)) return;
+        if ("texture".equals(PrefUtils.get(PrefUtils.K_RENDER, ""))) {
+            PrefUtils.put(PrefUtils.K_RENDER, "surface");
+        }
+        PrefUtils.putBool("render_mode_migrated_1218", true);
+    }
+
     private void applyPoem(LinearLayout poemBox) {
         String[] lines;
         String custom = PrefUtils.get(PrefUtils.K_SPLASH_POEM, "");

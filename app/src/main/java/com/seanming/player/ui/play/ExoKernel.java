@@ -58,8 +58,11 @@ public class ExoKernel implements PlayerKernel {
 
     @Override
     public void init(Context ctx, ViewGroup container) {
-        // 渲染方式: 设置页/播放页 K_RENDER 决定 TextureView / SurfaceView
-        boolean surface = "surface".equals(PrefUtils.get(PrefUtils.K_RENDER, "texture"));
+        // 渲染方式: 设置页/播放页 K_RENDER 决定 TextureView / SurfaceView.
+        // 默认 SurfaceView: TextureView 在多数电视/盒子上会把 HDR/广色域片源显示得发暗
+        // (直播走 SurfaceView 所以色彩正常, 点播用 TextureView 于是"电影偏暗"),
+        // 而且 SurfaceView 是独立图层, 4K/HDR 直通与硬件合成都由系统处理, 更省电.
+        boolean surface = !"texture".equals(PrefUtils.get(PrefUtils.K_RENDER, "surface"));
         playerView = (PlayerView) android.view.LayoutInflater.from(ctx)
                 .inflate(surface ? R.layout.player_surface : R.layout.player_texture, container, false);
         playerView.setUseController(false);

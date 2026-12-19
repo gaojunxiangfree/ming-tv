@@ -153,6 +153,33 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         }
     };
 
+    /** 音频检测是否已做过(每路频道只查一次) */
+    private boolean audioChecked = false;
+
+    /**
+     * 出画面后检查音频: IPTV 直播流常用 AC-3 / MPEG-1 Layer II(MP2) 音轨,
+     * 绝大多数电视盒子没有对应硬解, 表现为"画面正常但完全没声音".
+     * Exo 遇到这类音轨不会报错(走 passthrough 直接静音), 所以要主动检测:
+     * 音频轨缺失或不被支持时, 回退到 IJK(内置 ffmpeg, 可软解 AC-3/MP2).
+     */
+    private void checkAudioThenFallback() {
+        if (player == null || ijkActive || multiMode || ijkFallback) return;
+        boolean hasUsableAudio = false;
+        try {
+            for (androidx.media3.common.Tracks.Group g : player.getCurrentTracks().getGroups()) {
+                if (g.getType() == androidx.media3.common.C.TRACK_TYPE_AUDIO && g.isSupported()) {
+                    hasUsableAudio = true;
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (hasUsableAudio) return;
+        Log.w(TAG, "无可用音轨(AC-3/MP2?), 回退 IJK 内核");
+        tryIjkFallback();
+    }
+
     /** EPG 异步加载完成后的一次性补偿刷新 */
     private final Runnable epgRefreshOnce = this::refreshEpg;
 
@@ -356,6 +383,7 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         String ua = ch.httpUserAgent != null && !ch.httpUserAgent.isEmpty()
                 ? ch.httpUserAgent : OkHttpUtil.UA;
         Log.i(TAG, "play " + ch.name + " ua=" + ua + " url=" + url);
+        audioChecked = false;
         Map<String, String> hdrs = new HashMap<>();
         hdrs.put("User-Agent", ua);
         httpFactory.setDefaultRequestProperties(hdrs);
@@ -655,6 +683,11 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
                 if (state == Player.STATE_READY) {
                     autoSkipCount = 0;
                     handler.removeCallbacks(stallWatchdog);
+                    // 出画面 4 秒后查一次音轨: AC-3/MP2 无硬解时画面正常但没声音
+                    if (!audioChecked) {
+                        audioChecked = true;
+                        handler.postDelayed(LiveActivity.this::checkAudioThenFallback, 4000);
+                    }
                 }
             }
         });
