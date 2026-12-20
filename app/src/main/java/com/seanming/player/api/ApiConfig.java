@@ -116,8 +116,8 @@ public class ApiConfig {
      *    在第三方播放器里会主动 System.exit(进程直接被杀, 实测两次), 不能作为内置源.
      */
     private static final String[] BUILTIN_SOURCES = {
+            FANTAIYING_API_URL,                                            // 饭太硬(默认源, 图片伪装配置, 49 个 jar 站点)
             IOS_API_URL,                                                   // 内置聚合源(10 个实测可用的 CMS 直连源)
-            FANTAIYING_API_URL,                                            // 饭太硬(图片伪装配置, 44 个 jar 站点)
             "http://tvbox.xn--4kq62z5rby2qupq9ub.top/",                     // 影视仓(明文 JSON, 89 个 jar 站点)
     };
 
@@ -563,6 +563,7 @@ public class ApiConfig {
     public void loadLast(ThreadUtils.Callback<Boolean> callback) {
         getSources();                      // 先跑一次内置源迁移(失效地址替换/移除)
         migrateDefaultSource();
+        clearCacheOnAppUpgrade();          // 每次安装新版本: 丢掉旧配置缓存, 拉最新站点列表
         String saved = PrefUtils.get(PrefUtils.K_API_URL, "");
         String url = saved.isEmpty() ? "" : replaceDeadSource(saved);
         if (url == null) url = "";         // 上次用的源已废弃: 回落到默认源
@@ -606,21 +607,45 @@ public class ApiConfig {
             @Override
             public void onError(Throwable t) {
                 android.util.Log.w("ApiConfig", "source failed: " + url + " : " + t.getMessage());
-                if (IOS_API_URL.equals(url)) {
-                    loadBuiltIn(callback);
+                // HTTP 被运营商阻断时再试一次 HTTPS(部分网络只放行 443)
+                if (url.startsWith("http://")) {
+                    final String https = "https://" + url.substring("http://".length());
+                    loadInternal(https, false, false, new ThreadUtils.Callback<Boolean>() {
+                        @Override
+                        public void onResult(Boolean ok) {
+                            callback.onResult(true);
+                        }
+
+                        @Override
+                        public void onError(Throwable t2) {
+                            android.util.Log.w("ApiConfig", "https source failed: " + https);
+                            fallbackToBuiltInSource(url, callback);
+                        }
+                    });
                     return;
                 }
-                load(IOS_API_URL, new ThreadUtils.Callback<Boolean>() {
-                    @Override
-                    public void onResult(Boolean ok) {
-                        callback.onResult(true);
-                    }
+                fallbackToBuiltInSource(url, callback);
+            }
+        });
+    }
 
-                    @Override
-                    public void onError(Throwable t2) {
-                        loadBuiltIn(callback);
-                    }
-                });
+    /** 网络源都不可用时的兜底: 内置聚合源(不落盘), 最后是 assets 内置测试源 */
+    private void fallbackToBuiltInSource(final String url, final ThreadUtils.Callback<Boolean> callback) {
+        if (IOS_API_URL.equals(url)) {
+            loadBuiltIn(callback);
+            return;
+        }
+        // 兜底源不落盘: 保持"上次使用的源"仍是用户选的默认源,
+        // 下次启动会继续尝试饭太硬, 而不是被悄悄改成内置源后再也回不来
+        loadInternal(IOS_API_URL, false, false, new ThreadUtils.Callback<Boolean>() {
+            @Override
+            public void onResult(Boolean ok) {
+                callback.onResult(true);
+            }
+
+            @Override
+            public void onError(Throwable t2) {
+                loadBuiltIn(callback);
             }
         });
     }
@@ -692,22 +717,48 @@ public class ApiConfig {
         return apiSources;
     }
 
-    /** 默认源版本: 1 = 饭太硬(1.2.24 起). 老安装升级时迁移一次 */
+    /** 默认源版本: 1 = 切饭太硬; 2 = 强制切源+清缓存; 3 = 修复被兜底源覆盖后重新切回(1.2.27 起) */
     private static final String K_DEFAULT_SOURCE_VERSION = "default_source_version";
 
     /**
-     * 把默认接口源切到饭太硬(只做一次):
-     * 只迁移"从没选过源"或还停留在内置聚合源的用户, 用户自己添加/选择过的源不做改动.
+     * 默认接口源切到饭太硬并强制刷新配置缓存.
+     *
+     * <p>之前只迁移"没选过源"的用户, 结果是装过旧版/手动选过源的用户升级后
+     * 仍然停留在旧地址 + 旧缓存(6 小时 TTL)上, 站点列表看起来"还是之前的".
+     * v2 起无条件切到饭太硬并清掉本地配置缓存, 保证升级后拿到的是最新站点列表.
      */
     private void migrateDefaultSource() {
-        if (PrefUtils.getInt(K_DEFAULT_SOURCE_VERSION, 0) >= 1) return;
-        PrefUtils.putInt(K_DEFAULT_SOURCE_VERSION, 1);
-        String saved = PrefUtils.get(PrefUtils.K_API_URL, "");
-        if (saved.isEmpty() || IOS_API_URL.equals(saved)) {
-            PrefUtils.put(PrefUtils.K_API_URL, DEFAULT_API_URL);
-            android.util.Log.i("ApiConfig", "默认源切换为饭太硬: " + DEFAULT_API_URL);
-        }
+        int v = PrefUtils.getInt(K_DEFAULT_SOURCE_VERSION, 0);
+        if (v >= 3) return;
+        PrefUtils.putInt(K_DEFAULT_SOURCE_VERSION, 3);
+        PrefUtils.put(PrefUtils.K_API_URL, DEFAULT_API_URL);
+        clearConfigCache();
+        android.util.Log.i("ApiConfig", "已强制切换默认源并清空配置缓存: " + DEFAULT_API_URL);
     }
+
+    /** 清空接口配置本地缓存(升级后重新拉取最新站点列表) */
+    private void clearConfigCache() {
+        try {
+            java.io.File dir = new java.io.File(appCtx.getCacheDir(), "api_config");
+            java.io.File[] files = dir.listFiles();
+            if (files != null) {
+                for (java.io.File f : files) f.delete();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /** 应用版本变化(升级安装)时清一次配置缓存, 保证新版本拿到的是最新源链接 */
+    private void clearCacheOnAppUpgrade() {
+        try {
+            int ver = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0).versionCode;
+            if (PrefUtils.getInt(K_CONFIG_CACHE_APP_VER, 0) == ver) return;
+            PrefUtils.putInt(K_CONFIG_CACHE_APP_VER, ver);
+            clearConfigCache();
+            android.util.Log.i("ApiConfig", "应用已升级到 " + ver + ", 配置缓存已清空");
+        } catch (Throwable ignored) {}
+    }
+
+    private static final String K_CONFIG_CACHE_APP_VER = "config_cache_app_ver";
 
     /** 老用户升级: 把列表里已失效的内置源换成新地址, 废弃的源直接移除(只做一次) */
     private void migrateDeadSources() {
@@ -790,7 +841,7 @@ public class ApiConfig {
      * 显式加载(切换接口源)始终联网, 保证拿到的站点列表是最新的.
      */
     public void load(String url, ThreadUtils.Callback<Boolean> callback) {
-        loadInternal(url, false, callback);
+        loadInternal(url, false, true, callback);
     }
 
     /**
@@ -798,10 +849,15 @@ public class ApiConfig {
      * 缓存超过 6 小时或没有缓存时联网; 联网失败则回退旧缓存, 最后才走内置兜底源.
      */
     private void loadStartup(String url, ThreadUtils.Callback<Boolean> callback) {
-        loadInternal(url, true, callback);
+        loadInternal(url, true, true, callback);
     }
 
-    private void loadInternal(String url, final boolean preferCache, ThreadUtils.Callback<Boolean> callback) {
+    /**
+     * @param persist 是否把该地址写回"上次使用的源". 启动兜底(饭太硬临时打不开时回退内置源)
+     *                必须传 false, 否则下次启动会一直用兜底源, 用户看到的就是"源还是旧的".
+     */
+    private void loadInternal(String url, final boolean preferCache, final boolean persist,
+                              ThreadUtils.Callback<Boolean> callback) {
         final String target = url.trim();
         ThreadUtils.call(() -> {
             String json;
@@ -834,9 +890,11 @@ public class ApiConfig {
             public void onResult(Boolean ok) {
                 apiUrl = target;
                 loaded = true;
-                PrefUtils.put(PrefUtils.K_API_URL, apiUrl);
-                // 切换成功的源自动进入多源列表
-                addSource(apiUrl);
+                if (persist) {
+                    PrefUtils.put(PrefUtils.K_API_URL, apiUrl);
+                    // 切换成功的源自动进入多源列表
+                    addSource(apiUrl);
+                }
                 callback.onResult(true);
             }
 
@@ -847,8 +905,8 @@ public class ApiConfig {
         });
     }
 
-    /** 接口配置本地缓存时长: 6 小时内冷启动直接用缓存, 之后联网拉最新 */
-    private static final long CONFIG_CACHE_TTL_MS = 6 * 60 * 60_000L;
+    /** 接口配置本地缓存时长: 30 分钟内冷启动直接用缓存, 之后联网拉最新(站点链接变动能尽快生效) */
+    private static final long CONFIG_CACHE_TTL_MS = 30 * 60_000L;
 
     private static java.io.File configCacheFile(String url) {
         java.io.File dir = new java.io.File(appCtx.getCacheDir(), "api_config");
