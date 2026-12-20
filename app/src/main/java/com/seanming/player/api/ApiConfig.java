@@ -713,6 +713,15 @@ public class ApiConfig {
                 if (!apiSources.contains(cur)) apiSources.add(0, cur);
             }
             migrateDeadSources();
+            // 默认源(饭太硬)必须始终排在源列表第一位:
+            // 老安装的预置列表是旧版本写死的, 之后新增的默认源地址不会自动补进去,
+            // 用户就会觉得"更新后没有这个域名的源". 这里每次补齐并置顶.
+            if (apiSources.isEmpty() || !DEFAULT_API_URL.equals(apiSources.get(0))) {
+                apiSources.remove(DEFAULT_API_URL);
+                apiSources.add(0, DEFAULT_API_URL);
+                persistSources();
+                android.util.Log.i("ApiConfig", "默认源已补入源列表: " + DEFAULT_API_URL);
+            }
         }
         return apiSources;
     }

@@ -56,10 +56,17 @@ public class FastSearchActivity extends AppCompatActivity {
     public static final String EXTRA_KEYWORD = "title";
 
     private static final String TAG = "FastSearch";
-    /** 并发线程数, 与影视仓一致 */
-    private static final int SEARCH_THREADS = 8;
-    /** 兜底: 个别站点长时间不返回时, 到点强制结束进度(内核超时不会永远挂着) */
-    private static final long WATCHDOG_MS = 30000L;
+    /**
+     * 并发线程数: 每个站点独立持锁执行, 8 线程时 40 多个站点要跑五六轮,
+     * 慢站点会把排在后面的源全部拖到超时之后(表现就是"很多源没出来").
+     * 24 线程可以基本一轮跑完, 网络请求为主, 开销可以接受.
+     */
+    private static final int SEARCH_THREADS = 24;
+    /**
+     * 兜底: 个别站点长时间不返回时, 到点强制结束进度.
+     * 结果本来就是边搜边回填, 60 秒只是"还在等慢源"的上限, 不影响先看到的结果.
+     */
+    private static final long WATCHDOG_MS = 60000L;
 
     private EditText etKeyword;
     private RecyclerView rvResult;
@@ -198,6 +205,7 @@ public class FastSearchActivity extends AppCompatActivity {
 
         final List<Site> targets = pickTargets();
         totalSites = targets.size();
+        Log.i(TAG, "start search: keyword=" + keyword + ", targets=" + totalSites);
         updateProgress();
         if (targets.isEmpty()) {
             showStatus("没有可搜索的站点, 请检查接口源");
@@ -210,7 +218,7 @@ public class FastSearchActivity extends AppCompatActivity {
             pool.execute(() -> {
                 if (gen != generation.get()) return;
                 try {
-                    Result r = SpiderManager.searchContent(site, keyword, true);
+                    Result r = searchOne(site, keyword, gen);
                     if (gen != generation.get()) return;
                     if (r != null && r.list != null && !r.list.isEmpty()) {
                         final List<Vod> vods = new ArrayList<>(r.list);
@@ -218,6 +226,9 @@ public class FastSearchActivity extends AppCompatActivity {
                         runOnUiThread(() -> {
                             if (gen == generation.get()) addResults(site, vods);
                         });
+                    } else {
+                        Log.w(TAG, "search no result on " + site.getKey() + ": "
+                                + (r == null ? "null" : r.msg));
                     }
                 } catch (Throwable t) {
                     Log.w(TAG, "search fail on " + site.getKey() + ": " + t.getMessage());
@@ -231,6 +242,24 @@ public class FastSearchActivity extends AppCompatActivity {
             });
         }
         startWatchdog(gen, keyword);
+    }
+
+    /**
+     * 单站点搜索: quick 关掉(部分爬虫 quick 模式只返回极少量结果甚至空),
+     * 失败(爬虫首次加载异常等)隔一小会儿再重试一次, 尽量让每个源都出结果.
+     */
+    private Result searchOne(Site site, String keyword, int gen) {
+        Result r = SpiderManager.searchContent(site, keyword, false);
+        boolean bad = r == null || r.hasError();
+        if (bad && gen == generation.get()) {
+            try {
+                Thread.sleep(600);
+            } catch (InterruptedException ignored) {
+            }
+            if (gen != generation.get()) return r;
+            r = SpiderManager.searchContent(site, keyword, false);
+        }
+        return r;
     }
 
     /** 兜底: 超过 WATCHDOG_MS 仍有站点没返回时, 直接收尾显示当前结果 */
@@ -387,7 +416,7 @@ public class FastSearchActivity extends AppCompatActivity {
      */
     private static boolean isSearchableVodSite(Site s) {
         if (s.getType() != 3 && s.getType() != 1) return false;
-        if (s.getSearchable() != 1) return false;
+        if (s.getSearchable() == 0) return false;
         String api = s.getApi();
         if (api == null || api.isEmpty()) return false;
         String name = s.getName() == null ? "" : s.getName();

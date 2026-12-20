@@ -13,7 +13,9 @@ public class Site implements Serializable {
     private String name;
     private int type;
     private String api;
-    private int searchable;   // 1 支持搜索
+    /** 是否支持搜索: 配置里没写时按"支持"处理(与影视仓一致),
+     *  否则大部分站点会被搜索页过滤掉, 表现为"很多源都没出来" */
+    private int searchable = 1;
     private int quickSearch;  // 1 支持快速搜索
     private int filterable;   // 1 支持筛选
     private String ext;       // 爬虫扩展参数(可为字符串或json字符串)
