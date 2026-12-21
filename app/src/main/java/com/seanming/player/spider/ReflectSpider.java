@@ -49,6 +49,21 @@ public class ReflectSpider extends Spider {
 
     @Override
     public String searchContent(String key, boolean quick) throws Exception {
+        // 兼容只重写三参 searchContent(key, quick, pg) 的爬虫
+        try {
+            Method m = spiderObj.getClass().getMethod("searchContent",
+                    String.class, boolean.class, String.class);
+            if (m.getDeclaringClass() != com.github.catvod.crawler.Spider.class) {
+                Object r = m.invoke(spiderObj, key, quick, "1");
+                return r == null ? "" : r.toString();
+            }
+        } catch (NoSuchMethodException ignored) {
+        } catch (Throwable t) {
+            Throwable cause = t.getCause() != null ? t.getCause() : t;
+            android.util.Log.e("ReflectSpider", "invoke searchContent(3) error: "
+                    + cause.getClass().getName() + ": " + cause.getMessage(), t);
+            throw t;
+        }
         Object r = invoke("searchContent", new Class[]{String.class, boolean.class}, key, quick);
         return r == null ? "" : r.toString();
     }

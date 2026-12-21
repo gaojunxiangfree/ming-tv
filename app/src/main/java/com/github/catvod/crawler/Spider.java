@@ -17,7 +17,10 @@ import java.util.List;
  */
 public abstract class Spider {
 
-    public void init(Context context, String extend) throws Exception {}
+    /** 单参初始化: 不少 jar 爬虫只重写了 init(Context), 基类两参版本会转调它 */
+    public void init(Context context) throws Exception {}
+
+    public void init(Context context, String extend) throws Exception { init(context); }
 
     /** 首页分类. 默认返回空 JSON, 避免 stub 未实现时抛 AbstractMethodError. */
     public String homeContent(boolean filter) throws Exception { return "{}"; }
@@ -33,6 +36,12 @@ public abstract class Spider {
 
     /** 搜索. */
     public String searchContent(String key, boolean quick) throws Exception { return "{}"; }
+
+    /** 分页搜索: 默认转调两参版本, 兼容只重写三参的新爬虫 */
+    public String searchContent(String key, boolean quick, String pg) throws Exception { return searchContent(key, quick); }
+
+    /** 本地代理 */
+    public Object[] proxyLocal(java.util.Map<String, String> params) throws Exception { return null; }
 
     /** 播放地址解析. */
     public String playerContent(String flag, String id, List<String> vipFlags) throws Exception { return "{}"; }

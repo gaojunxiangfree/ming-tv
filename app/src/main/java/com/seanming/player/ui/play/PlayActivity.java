@@ -83,6 +83,21 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     /** 网盘直连等场景由外部传入的请求头(如 WebDAV Basic 认证) */
     private Map<String, String> directHeaders;
     private long pendingPos;
+    /** 详情页小窗传入的开播位置: 只对本次启动的初始那一集生效一次.
+     *  之前每次 playCurrent 都重新读 Intent, 导致下一集又从同一位置(中间)开始播 */
+    private long launchStartPos;
+    private int launchIndex;
+    private boolean launchStartPosUsed;
+    /** 刷新当前集/换线路时保留进度: 重新解析地址后从这里续播 */
+    private long refreshResumePos = -1;
+    /** 当前集本次的开播位置(换线重试时用来续播) */
+    private long currentStartPos;
+    /** 连续快进/快退的本地目标位置: Exo 刚 seek 后 getPosition 有延迟, 不累加会丢步 */
+    private long seekTargetPos = -1;
+    private long seekTargetAt;
+    /** 遥控器方向键调进度条时的防抖目标 */
+    private long keySeekTarget = -1;
+    private long seekBarStepDur = -1;
     /** 重建内核前的播放状态: 原来在播则恢复播放(暂停状态保持不变) */
     private boolean pendingPlaying;
     private boolean kernelFellBack = false;
@@ -181,6 +196,13 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     private int gestureStartVolume;
     /** 0=未定 1=进度 2=亮度 3=音量 */
     private int gestureMode = 0;
+    /** 横向拖动时的目标进度: 拖动过程只预览, 松手才真正 seek, 避免每帧 seek 导致卡顿/不跟手 */
+    private long gestureTargetMs = -1;
+    /** 遥控器方向键调进度条: 连续按键防抖后只跳一次 */
+    private final Runnable keySeekRunnable = () -> {
+        if (keySeekTarget >= 0) seekToTarget(keySeekTarget);
+        keySeekTarget = -1;
+    };
 
     /** 控制层停留 5 秒无操作后自动隐藏(播放 / 暂停均生效) */
     private static final long AUTO_HIDE_DELAY = 5000L;
@@ -201,6 +223,15 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             if (kernel != null && tvPosition != null) {
                 long cur = kernel.getPosition();
                 long dur = kernel.getDuration();
+                // seek 后内核回报的位置有延迟(还在拉新分片): 短时间内以本地目标位置为准,
+                // 这样连按快进能累加、进度条也能立刻回显, 不会"按了没反应"
+                boolean seekPending = seekTargetPos >= 0
+                        && System.currentTimeMillis() - seekTargetAt < 3000;
+                if (seekPending && Math.abs(cur - seekTargetPos) < 1500) {
+                    seekTargetPos = -1;
+                    seekPending = false;
+                }
+                if (seekPending) cur = seekTargetPos;
                 // 实时回传播放位置: 详情页小窗在后台据此预缓冲, 返回时无需重新等待
                 if (cur > 0) {
                     lastPlayPosition = cur;
@@ -208,16 +239,22 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 }
                 // 片头跳过: 播放中且停留在片头区间则跳到片头结束
                 if (introSkipSec > 0 && !seeking && dur > 0 && cur < introSkipSec * 1000L) {
-                    kernel.seekTo(introSkipSec * 1000L);
+                    seekToTarget(introSkipSec * 1000L);
                 }
                 // 片尾跳过: 接近结尾则直接跳到末尾(触发播完/下一集)
                 if (outroSkipSec > 0 && dur > 0 && dur - cur < outroSkipSec * 1000L && cur < dur) {
-                    kernel.seekTo(dur);
+                    seekToTarget(dur);
                 }
                 // 拖动进度条时不刷新, 避免与用户拖动冲突
                 if (!seeking) {
                     tvPosition.setText(formatMs(cur) + (dur > 0 ? " / " + formatMs(dur) : ""));
                     if (seekBar != null && dur > 0) {
+                        // 遥控器方向键在进度条上默认一步 5%(动辄几分钟), 改为约 10 秒一步
+                        if (dur != seekBarStepDur) {
+                            seekBarStepDur = dur;
+                            seekBar.setKeyProgressIncrement(
+                                    (int) Math.max(1, Math.min(1000, 10000L * 1000 / dur)));
+                        }
                         seekBar.setProgress((int) (cur * 1000 / dur));
                     }
                 }
@@ -323,6 +360,9 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                     + " size=" + episodes.size() + ", 已回到第 1 集");
             index = 0;
         }
+        // 外部传入的开播位置(小窗续播): 只认初始这一集, 记下来后换集/刷新不再使用
+        launchStartPos = getIntent().getLongExtra("startPos", 0);
+        launchIndex = index;
         // 记录初始线路: 自动换线时不再跳回已失败的那条
         triedFlags.add(flag);
 
@@ -400,13 +440,17 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         // 刷新: 重新解析并重放当前集(从当前位置)
         btnRefresh.setOnClickListener(v -> {
             sessionResumePending = false; // 刷新要重新解析地址, 不能复用共享播放器
-            pendingPos = kernel != null ? kernel.getPosition() : 0;
+            long cur = kernel != null ? kernel.getPosition() : 0;
+            if (cur <= 0) cur = lastPlayPosition;
+            pendingPos = cur;
+            // 记下当前进度: playCurrent 里会优先使用, 否则刷新会回到片头(或被旧 startPos 带偏)
+            refreshResumePos = Math.max(0, cur);
             playCurrent();
         });
         // 重播: 从 0 重新播放当前集
         btnReplay.setOnClickListener(v -> {
-            if (kernel != null) kernel.seekTo(0);
-            if (!kernel.isPlaying()) kernel.play();
+            seekToTarget(0);
+            if (kernel != null && !kernel.isPlaying()) kernel.play();
             Toast.makeText(this, "重新播放", Toast.LENGTH_SHORT).show();
             resetAutoHide();
         });
@@ -454,6 +498,12 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                         tvPosition.setText(formatMs(target) + " / " + formatMs(dur));
                         // 拖动时中央大字浮层显示「目标 / 总时长」, 一眼看清快进到哪里
                         showGesture("⏩ " + formatMs(target) + "  /  " + formatMs(dur));
+                        // 遥控器方向键调进度条(非触摸拖动): 原先只改显示、从不真正跳转, 表现就是"没反应"
+                        if (!seeking) {
+                            keySeekTarget = target;
+                            sb.removeCallbacks(keySeekRunnable);
+                            sb.postDelayed(keySeekRunnable, 180);
+                        }
                     }
                 }
             }
@@ -473,7 +523,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                     long dur = kernel.getDuration();
                     if (dur > 0) {
                         long target = dur * sb.getProgress() / 1000;
-                        kernel.seekTo(target);
+                        seekToTarget(target);
                     }
                 }
                 resetAutoHide();
@@ -510,12 +560,9 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         rvEpisodes.setAdapter(episodeAdapter);
         episodeAdapter.submit(episodes, index);
         episodeAdapter.setOnClick((i, ep) -> {
-            index = i;
-            sessionResumePending = false;
-            episodeAdapter.setSelected(i);
             // 选完自动收起面板, 回到播放画面
             hideEpisodePanel();
-            playCurrent();
+            switchEpisode(i);
         });
         // 选集收纳: 超过 30 集时按 1-30 / 31-60 ... 分组
         buildEpisodeRangeRow();
@@ -641,14 +688,10 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 if (state == PlayerKernel.STATE_ENDED) {
                     if (loopOn) {
                         // 循环播放: 回到本集开头重播
-                        if (kernel != null) {
-                            kernel.seekTo(0);
-                            kernel.play();
-                        }
+                        seekToTarget(0);
+                        if (kernel != null) kernel.play();
                     } else if (index < episodes.size() - 1) {
-                        index++;
-                        episodeAdapter.setSelected(index);
-                        playCurrent();
+                        switchEpisode(index + 1);
                     } else {
                         finish();
                     }
@@ -767,6 +810,10 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 buildEpisodeRangeRow();
                 selectEpisodeRange(index / EPISODE_RANGE_SIZE);
             }
+            // 换线保持当前进度续播(刚进播放页还没播起来时沿用本集的开播位置)
+            long p = kernel != null ? kernel.getPosition() : 0;
+            if (p <= 0) p = currentStartPos;
+            refreshResumePos = Math.max(0, p);
             Toast.makeText(this, reason + ": " + f, Toast.LENGTH_SHORT).show();
             playCurrent();
             return true;
@@ -1147,14 +1194,40 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         }
     }
 
+    /**
+     * 所有用户主动跳转(快进快退/进度条/手势/对话框/片头跳过)统一走这里:
+     * 记录目标位置并立即回显, 连续快进时才能正确累加(Exo seek 后 getPosition 有延迟, 直接基于它会丢步).
+     */
+    private void seekToTarget(long targetMs) {
+        if (kernel == null) return;
+        long dur = kernel.getDuration();
+        if (targetMs < 0) targetMs = 0;
+        if (dur > 0 && targetMs > dur) targetMs = dur;
+        seekTargetPos = targetMs;
+        seekTargetAt = System.currentTimeMillis();
+        android.util.Log.i("PlayActivity", "seekTo target=" + targetMs + " cur=" + kernel.getPosition());
+        kernel.seekTo(targetMs);
+        if (tvPosition != null) {
+            tvPosition.setText(formatMs(targetMs) + (dur > 0 ? " / " + formatMs(dur) : ""));
+        }
+        if (seekBar != null && dur > 0) {
+            seekBar.setProgress((int) (targetMs * 1000 / dur));
+        }
+    }
+
     /** 快退/快进(遥控器媒体键/方向键): 中央浮层显示「目标 / 总时长」 */
     private void seekBy(long deltaMs) {
         if (kernel == null) return;
         long dur = kernel.getDuration();
-        long target = kernel.getPosition() + deltaMs;
+        long base = kernel.getPosition();
+        // 连续按键时基于上一次的目标位置累加, 否则每次都在原地 +10s
+        if (seekTargetPos >= 0 && System.currentTimeMillis() - seekTargetAt < 3000) {
+            base = seekTargetPos;
+        }
+        long target = base + deltaMs;
         if (target < 0) target = 0;
         if (dur > 0 && target > dur) target = dur;
-        kernel.seekTo(target);
+        seekToTarget(target);
         // 无需固定 ±10s 按钮: 直接显示跳到的时间与总时长
         showGesture((deltaMs > 0 ? "⏩ 快进  " : "⏪ 快退  ") + formatMs(target)
                 + (dur > 0 ? "  /  " + formatMs(dur) : ""));
@@ -1192,6 +1265,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
 
         final android.widget.SeekBar bar = new android.widget.SeekBar(this);
         bar.setMax(1000);
+        // 遥控器方向键每按一次约 10 秒(默认 5% 动不动几分钟, 很难调到想去的点)
+        bar.setKeyProgressIncrement((int) Math.max(1, Math.min(1000, 10000L * 1000 / dur)));
         bar.setProgress((int) (cur * 1000 / dur));
         bar.setPadding(30, 40, 30, 40);
 
@@ -1219,7 +1294,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 .setView(box)
                 .setPositiveButton("跳转", (d, w) -> {
                     long target = dur * bar.getProgress() / 1000;
-                    if (kernel != null) kernel.seekTo(target);
+                    seekToTarget(target);
                     showGesture("⏩ 已跳转  " + formatMs(target) + "  /  " + formatMs(dur));
                     hideHandler.removeCallbacks(hideGestureRunnable);
                     hideHandler.postDelayed(hideGestureRunnable, 1500);
@@ -1237,7 +1312,13 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             case MotionEvent.ACTION_DOWN:
                 gestureStartX = (int) e.getX();
                 gestureStartY = (int) e.getY();
-                gestureStartPos = kernel != null ? kernel.getPosition() : 0;
+                long curPos = kernel != null ? kernel.getPosition() : 0;
+                // 尚未落地的 seek 以本地目标为基准, 否则刚快进完再拖会从旧位置起算
+                if (seekTargetPos >= 0 && System.currentTimeMillis() - seekTargetAt < 3000) {
+                    curPos = seekTargetPos;
+                }
+                gestureStartPos = curPos;
+                gestureTargetMs = -1;
                 gestureStartBrightness = getWindow().getAttributes().screenBrightness;
                 if (gestureStartBrightness < 0.01f) gestureStartBrightness = 0.5f;
                 gestureStartVolume = audioManager != null
@@ -1262,7 +1343,9 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                     long target = gestureStartPos + (long) (dx * 1.0 / width * dur);
                     if (target < 0) target = 0;
                     if (target > dur) target = dur;
-                    kernel.seekTo(target);
+                    // 拖动过程只预览目标时间, 松手才真正跳转:
+                    // 之前每帧都 seekTo 会把 Exo 的加载任务反复打断, 表现就是拖了不跟手/跳不准
+                    gestureTargetMs = target;
                     showGesture("进度  " + formatMs(target) + " / " + formatMs(dur));
                 } else if (gestureMode == 2) {
                     float b = gestureStartBrightness + (gestureStartY - (int) e.getY()) * 1.0f / height;
@@ -1277,16 +1360,27 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 }
                 return true;
             }
-            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_UP: {
                 // 无拖动(=短按点击)时切换控制条显示, 让触屏设备也能点屏呼出控制层
                 boolean tap = (gestureMode == 0);
+                int mode = gestureMode;
                 gestureMode = 0;
-                hideGesture();
+                if (mode == 1 && gestureTargetMs >= 0) {
+                    seekToTarget(gestureTargetMs);
+                    // 松手后短暂保留目标时间提示
+                    hideHandler.removeCallbacks(hideGestureRunnable);
+                    hideHandler.postDelayed(hideGestureRunnable, 700);
+                } else {
+                    hideGesture();
+                }
+                gestureTargetMs = -1;
                 resetAutoHide();
                 if (tap) toggleControls();
                 return true;
+            }
             case MotionEvent.ACTION_CANCEL:
                 gestureMode = 0;
+                gestureTargetMs = -1;
                 hideGesture();
                 resetAutoHide();
                 return true;
@@ -1353,24 +1447,39 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         ivPlayState.setVisibility(View.GONE);
     }
 
+    /**
+     * 切换集数(下一集/上一集/选集/播完自动连播统一入口).
+     * 换集前先把当前集进度写进历史, 新的一集一律从头播;
+     * 不能走"外部传入的 startPos"或上一集的进度, 否则下一集会从中间开始播.
+     */
+    private void switchEpisode(int newIndex) {
+        if (episodes == null || episodes.isEmpty()) return;
+        if (newIndex < 0 || newIndex >= episodes.size() || newIndex == index) return;
+        if (kernel != null) {
+            long dur = kernel.getDuration();
+            long pos = effectivePosition();
+            // 已播完自动连播: 当前集记为从头开始, 否则下次从历史进来会停在片尾
+            if (dur > 0 && pos >= dur - 1500) pos = 0;
+            saveHistory(pos);
+        }
+        index = newIndex;
+        launchStartPosUsed = true; // 开播位置只属于进入播放页的那一集
+        refreshResumePos = -1;
+        sessionResumePending = false;
+        if (episodeAdapter != null) episodeAdapter.setSelected(index);
+        playCurrent();
+    }
+
     /** 下一集 */
     private void playNext() {
         if (episodes == null || episodes.isEmpty()) return;
-        if (index < episodes.size() - 1) {
-            index++;
-            episodeAdapter.setSelected(index);
-            playCurrent();
-        }
+        if (index < episodes.size() - 1) switchEpisode(index + 1);
     }
 
     /** 上一集 */
     private void playPrev() {
         if (episodes == null || episodes.isEmpty()) return;
-        if (index > 0) {
-            index--;
-            episodeAdapter.setSelected(index);
-            playCurrent();
-        }
+        if (index > 0) switchEpisode(index - 1);
     }
 
     /**
@@ -1761,6 +1870,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         if (adoptedKernel && sessionResumePending && kernel != null
                 && session.matches(vodKey(), flag, index) && session.url() != null) {
             sessionResumePending = false;
+            launchStartPosUsed = true;
             pendingUrl = session.url();
             pendingHeaders = session.headers();
             pendingPos = kernel.getPosition();
@@ -1771,14 +1881,24 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             return;
         }
 
-        // 恢复历史进度; 若外部(小窗预览进全屏)传入 startPos 则优先从中续播
-        long startPos = getIntent().getLongExtra("startPos", 0);
-        if (startPos <= 0) {
+        // 开播位置优先级: 刷新/换线续播 > 外部(小窗)传入的初始一集续播 > 该集历史进度 > 0(从头)
+        long startPos = 0;
+        if (refreshResumePos >= 0) {
+            startPos = refreshResumePos;
+            refreshResumePos = -1;
+        } else if (!launchStartPosUsed && launchStartPos > 0 && index == launchIndex) {
+            startPos = launchStartPos;
+        } else {
             HistoryRecord history = AppDatabase.get(this).historyDao().find(vod.siteKey + "|" + vod.vod_id);
             if (history != null && history.flag.equals(flag) && history.episodeIndex == index) {
                 startPos = history.position;
             }
         }
+        // 外部传入的 startPos 只用一次: 换集后不能再带着上一集的位置
+        launchStartPosUsed = true;
+        currentStartPos = startPos;
+        android.util.Log.i("PlayActivity", "playCurrent index=" + index + " startPos=" + startPos
+                + " launch=" + launchStartPos + "@" + launchIndex + " flag=" + flag);
         final long fStart = startPos;
 
         // 爬虫需二次解析真实地址
@@ -1995,7 +2115,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         super.onPause();
         // 全屏结束位置回传给详情页小窗(供返回后续播)
         if (kernel != null) {
-            lastPlayPosition = kernel.getPosition();
+            lastPlayPosition = effectivePosition();
         }
         saveHistory();
         // 进画中画时不能暂停: 小窗要继续播, 否则回来还得重新缓冲
@@ -2080,8 +2200,21 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         }
     }
 
+    /** 当前真实进度: 最近 3 秒内有未落地的 seek 时取目标位置, 避免存到旧位置/回退 */
+    private long effectivePosition() {
+        if (kernel == null) return 0;
+        if (seekTargetPos >= 0 && System.currentTimeMillis() - seekTargetAt < 3000) {
+            return seekTargetPos;
+        }
+        return kernel.getPosition();
+    }
+
     private void saveHistory() {
-        if (kernel == null) return;
+        saveHistory(effectivePosition());
+    }
+
+    private void saveHistory(long posOverride) {
+        if (kernel == null || episodes == null || index < 0 || index >= episodes.size()) return;
         // 无痕浏览: 不记录播放历史
         if ("1".equals(PrefUtils.get(PrefUtils.K_INCOGNITO, "0"))) return;
         HistoryRecord r = new HistoryRecord();
@@ -2093,7 +2226,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         r.flag = flag;
         r.episodeIndex = index;
         r.episodeName = episodes.get(index).name;
-        r.position = kernel.getPosition();
+        r.position = Math.max(0, posOverride);
         r.duration = kernel.getDuration();
         r.updateTime = System.currentTimeMillis();
         AppDatabase.get(this).historyDao().upsert(r);
