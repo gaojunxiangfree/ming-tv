@@ -79,7 +79,9 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         if (global < 0 || global >= items.size()) return;
         Vod.Episode ep = items.get(global);
         h.tv.setText(ep.name);
-        h.tv.setSelected(global == selected);
+        // 当前集高亮用 activated; selected 专门用于长文本跑马灯(聚焦时滚动)
+        h.tv.setActivated(global == selected);
+        h.tv.setSelected(h.itemView.isFocused());
         // 动态文字大小: 按档位资源(手机/平板/电视) + 用户选择的缩放
         TextScaleUtil.applyDimen(h.tv, R.dimen.sm_text_label);
         h.itemView.setOnClickListener(v -> {
@@ -87,6 +89,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         });
         // 焦点变化时缩放动画
         h.itemView.setOnFocusChangeListener((view, hasFocus) -> {
+            h.tv.setSelected(hasFocus);
             if (hasFocus) {
                 view.animate().scaleX(1.05f).scaleY(1.05f).setDuration(120).start();
             } else {

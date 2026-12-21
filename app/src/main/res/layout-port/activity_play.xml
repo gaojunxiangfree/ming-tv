@@ -103,8 +103,10 @@
             android:layout_marginLeft="88dp"
             android:layout_marginRight="88dp"
             android:layout_marginTop="18dp"
-            android:ellipsize="end"
-            android:maxLines="1"
+            android:singleLine="true"
+            android:ellipsize="marquee"
+            android:marqueeRepeatLimit="marquee_forever"
+            android:scrollHorizontally="true"
             android:textSize="@dimen/sm_text_title"
             android:textColor="@color/sm_text"
             android:textStyle="bold" />

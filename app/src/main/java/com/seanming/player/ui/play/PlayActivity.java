@@ -1675,8 +1675,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                         hideControls();
                         return true;
                     }
-                    // 浮层都收起后再按返回: 弹确认框, 防误触退出播放
-                    showExitConfirm();
+                    // 浮层都收起后再按返回: 直接退出播放返回详情页
+                    finish();
                     return true;
             }
             // 全屏播放(控制层隐藏)时, 遥控器方向键直接控制播放
@@ -1748,25 +1748,6 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             btnSleep.setText("定时 关");
             btnSleep.setTextColor(getResources().getColor(R.color.sm_text_dim));
         }
-    }
-
-    /** 返回键二次确认: 继续播放(默认) / 退出播放, 避免误触直接退出 */
-    private void showExitConfirm() {
-        if (isFinishing() || isDestroyed()) return;
-        hideHandler.removeCallbacks(hideRunnable);
-        new AlertDialog.Builder(this)
-                .setTitle("退出播放")
-                .setMessage("确定要退出当前播放吗？")
-                .setPositiveButton("继续播放", (d, w) -> {
-                    d.dismiss();
-                    resetAutoHide();
-                })
-                .setNegativeButton("退出播放", (d, w) -> {
-                    d.dismiss();
-                    finish();
-                })
-                .setOnCancelListener(d -> resetAutoHide())
-                .show();
     }
 
     private void updatePlayPauseLabel() {
@@ -2075,6 +2056,9 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         if (index >= episodes.size()) index = episodes.size() - 1;
         Vod.Episode ep = episodes.get(index);
         tvTitle.setText(vod.vod_name + "  " + ep.name);
+        // 片名/集名过长时动态滚动展示
+        tvTitle.setSelected(false);
+        tvTitle.setSelected(true);
 
         // 加载当前集的片头/片尾跳过设置(按 vod+flag+index 持久化)
         introSkipSec = PrefUtils.getInt(PrefUtils.introKey(vod.vod_id, flag, index), 0);

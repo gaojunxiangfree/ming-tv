@@ -12,6 +12,8 @@
     android:focusable="true"
     android:clickable="true"
     android:singleLine="true"
-    android:ellipsize="end"
+    android:ellipsize="marquee"
+    android:marqueeRepeatLimit="marquee_forever"
+    android:scrollHorizontally="true"
     android:textSize="@dimen/sm_text_small"
     android:textColor="@color/sm_text" />
