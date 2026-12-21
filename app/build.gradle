@@ -7,6 +7,7 @@ def keystoreFile = rootProject.file('seanming.keystore')
 // ===== 版本号: 发版时只改这里 =====
 // 命名规则: 主版本.次版本.修订号 (versionCode = 主*10000 + 次*100 + 修订)
 // 版本历史:
+//  1.2.30 2026-12-21  新增继续观看/分集进度/线路测速/防误触退出/搜索增强/收藏更新/备份恢复/站点管理/直播补全/睡眠定时/首页缓存与诊断日志
 //  1.2.29 2026-12-21  修复播放快进/快退不灵敏与手势拖动卡顿(连续按键累加/拖动松手才跳转/进度条方向键防抖);
 //                     修复下一集/选集不从片头播放而沿用上一位置; 刷新/换线保留进度;
 //                     爬虫基类兼容 init(Context) 与三参搜索, 更多站点可正常初始化并搜出结果
@@ -60,8 +61,8 @@ def keystoreFile = rootProject.file('seanming.keystore')
 //  1.0.2  2026-10-04
 //  1.0.1  2026-10-04
 //  1.0.0  2026-10-03  首个正式版: 页面齐备, 直播可播放, 支持在线升级
-def appVersionCode = 10229
-def appVersionName = '1.2.29'
+def appVersionCode = 10230
+def appVersionName = '1.2.30'
 def apkBaseName = 'ming-tv'
 
 android {
