@@ -53,8 +53,11 @@ public class SettingsActivity extends AppCompatActivity {
     private LinearLayout loopContainer;
     private LinearLayout p2pContainer;
     private LinearLayout dataContainer;
+    private LinearLayout autoLiveContainer;
+    private LinearLayout siteManageContainer;
     private TextView tvVersion;
     private TextView tvUpdateStatus;
+    private boolean probingSources = false;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -82,6 +85,8 @@ public class SettingsActivity extends AppCompatActivity {
         loopContainer = findViewById(R.id.loopContainer);
         p2pContainer = findViewById(R.id.p2pContainer);
         dataContainer = findViewById(R.id.dataContainer);
+        autoLiveContainer = findViewById(R.id.autoLiveContainer);
+        siteManageContainer = findViewById(R.id.siteManageContainer);
         tvVersion = findViewById(R.id.tvVersion);
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus);
 
@@ -95,11 +100,13 @@ public class SettingsActivity extends AppCompatActivity {
         refreshStatus();
         renderApiSources();
         renderLiveSection();
+        renderAutoLive();
         renderPlayerSection();
         renderPlayToggles();
         renderDataSection();
         renderStyleSections();
         renderTextScale();
+        renderSiteManage();
         renderSplashSettings();
 
         // 启动局域网配置服务
@@ -182,15 +189,26 @@ public class SettingsActivity extends AppCompatActivity {
         addFocus(add);
         add.setOnClickListener(v -> showAddSourceDialog());
         apiSourcesContainer.addView(add);
+        // 一键校验接口源可用性
+        TextView probe = (TextView) LayoutInflater.from(this).inflate(R.layout.item_tab, apiSourcesContainer, false);
+        probe.setText(probingSources ? "校验中…" : "⚡ 校验");
+        probe.setEnabled(!probingSources);
+        addFocus(probe);
+        probe.setOnClickListener(v -> probeAllSources());
+        apiSourcesContainer.addView(probe);
         String active = ApiConfig.get().getApiUrl();
-        for (final String url : sources) {
+        // 已知失败的接口源降权排到后面
+        for (final String url : com.seanming.player.util.SiteManager.orderSources(sources)) {
             final boolean isActive = url.equals(active);
             TextView tv = (TextView) LayoutInflater.from(this).inflate(R.layout.item_tab, apiSourcesContainer, false);
             // 单行横排: 省去协议前缀压缩宽度, ★ 标记当前生效源; 内置 assets 源显示友好名
             String label = url.startsWith("assets://")
                     ? (url.equals(ApiConfig.IOS_API_URL) ? "📦内置聚合源" : url)
                     : url.replaceFirst("^https?://", "");
-            tv.setText((isActive ? "★ " : "") + label);
+            boolean failed = com.seanming.player.util.SiteManager.isSourceFailed(url);
+            long latency = com.seanming.player.util.SiteManager.getSourceLatency(url);
+            String extra = failed ? " ⚠" : (latency > 0 && !url.startsWith("assets://") ? " " + latency + "ms" : "");
+            tv.setText((isActive ? "★ " : "") + label + extra);
             tv.setSelected(isActive);
             addFocus(tv);
             // 点击切换生效
@@ -250,14 +268,63 @@ public class SettingsActivity extends AppCompatActivity {
         ApiConfig.get().load(url, new ThreadUtils.Callback<Boolean>() {
             @Override
             public void onResult(Boolean ok) {
+                com.seanming.player.util.SiteManager.markSourceResult(url, 1);
+                com.seanming.player.util.DiagnosticLog.log("Api", "switch ok " + url);
                 Toast.makeText(SettingsActivity.this, "接口切换成功", Toast.LENGTH_SHORT).show();
                 refreshStatus();
                 renderApiSources();
+                renderSiteManage();
             }
 
             @Override
             public void onError(Throwable t) {
+                com.seanming.player.util.SiteManager.markSourceResult(url, -1);
+                com.seanming.player.util.DiagnosticLog.log("Api", "switch fail " + url, t);
                 tvApiStatus.setText("切换失败: " + t.getMessage());
+                renderApiSources();
+            }
+        });
+    }
+
+    /** 一键校验所有接口源: 显示每个源延迟, 失败源标 ⚠ 并降权 */
+    private void probeAllSources() {
+        if (probingSources) return;
+        final List<String> sources = ApiConfig.get().getSources();
+        if (sources.isEmpty()) {
+            Toast.makeText(this, "暂无接口源可校验", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        probingSources = true;
+        renderApiSources();
+        Toast.makeText(this, "开始校验 " + sources.size() + " 个接口源…", Toast.LENGTH_SHORT).show();
+        com.seanming.player.util.SiteManager.probeSources(this, sources,
+                new com.seanming.player.util.SiteManager.ProbeCallback() {
+            @Override
+            public void onProgress(String url, long latencyMs, int done, int total) {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    tvApiStatus.setText("校验接口源 " + done + "/" + total + "  " + url
+                            + (latencyMs < 0 ? " (不可用)" : " (" + latencyMs + "ms)"));
+                });
+            }
+
+            @Override
+            public void onDone() {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    probingSources = false;
+                    renderApiSources();
+                    // 统计可用/失败数
+                    int bad = 0;
+                    for (String s : sources) {
+                        if (com.seanming.player.util.SiteManager.isSourceFailed(s)) bad++;
+                    }
+                    Toast.makeText(SettingsActivity.this,
+                            bad == 0 ? "全部接口源可用" : ("校验完成, " + bad + " 个源不可用(已降权)"),
+                            Toast.LENGTH_LONG).show();
+                    com.seanming.player.util.DiagnosticLog.log("Api",
+                            "probe done total=" + sources.size() + " bad=" + bad);
+                });
             }
         });
     }
@@ -336,6 +403,268 @@ public class SettingsActivity extends AppCompatActivity {
             });
             liveUseApiContainer.addView(tv);
         }
+    }
+
+    /** 开机直接进入直播开关 */
+    private void renderAutoLive() {
+        if (autoLiveContainer == null) return;
+        autoLiveContainer.removeAllViews();
+        String current = PrefUtils.get(PrefUtils.K_AUTO_LIVE, "0");
+        final String[][] opts = {{"0", "关闭"}, {"1", "开启"}};
+        for (String[] p : opts) {
+            TextView tv = (TextView) LayoutInflater.from(this)
+                    .inflate(R.layout.item_tab, autoLiveContainer, false);
+            boolean sel = current.equals(p[0]);
+            tv.setText(p[1] + (sel ? " (当前)" : ""));
+            tv.setSelected(sel);
+            addFocus(tv);
+            tv.setOnClickListener(v -> {
+                PrefUtils.put(PrefUtils.K_AUTO_LIVE, p[0]);
+                renderAutoLive();
+                Toast.makeText(this, "1".equals(p[0])
+                        ? "已开启: 下次启动直接进入直播" : "已关闭: 启动进入首页",
+                        Toast.LENGTH_SHORT).show();
+            });
+            autoLiveContainer.addView(tv);
+        }
+    }
+
+    // ================= 站点管理: 隐藏 / 排序 =================
+
+    private void renderSiteManage() {
+        if (siteManageContainer == null) return;
+        siteManageContainer.removeAllViews();
+        List<com.seanming.player.bean.Site> raw = ApiConfig.get().getSites();
+        if (raw == null || raw.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("暂无站点, 请先加载接口源");
+            ScreenUtil.setTextSize(empty, R.dimen.sm_text_empty);
+            empty.setTextColor(getColor(R.color.sm_text_dim));
+            empty.setPadding(0, 6, 0, 6);
+            siteManageContainer.addView(empty);
+            return;
+        }
+        // 按自定义顺序列出所有站点(含已隐藏, 已隐藏排后面)
+        List<String> order = com.seanming.player.util.SiteManager.getOrder();
+        final java.util.List<com.seanming.player.bean.Site> ordered = new java.util.ArrayList<>();
+        for (String key : order) {
+            for (com.seanming.player.bean.Site s : raw) {
+                if (key.equals(s.getKey()) && !ordered.contains(s)) { ordered.add(s); break; }
+            }
+        }
+        for (com.seanming.player.bean.Site s : raw) {
+            if (!ordered.contains(s)) ordered.add(s);
+        }
+        final java.util.List<String> keys = new java.util.ArrayList<>();
+        for (com.seanming.player.bean.Site s : ordered) keys.add(s.getKey());
+
+        for (int i = 0; i < ordered.size(); i++) {
+            final com.seanming.player.bean.Site s = ordered.get(i);
+            final int idx = i;
+            boolean hidden = com.seanming.player.util.SiteManager.isHidden(s.getKey());
+            boolean failed = com.seanming.player.util.SiteManager.isSiteFailed(s.getKey());
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(0, 4, 0, 4);
+
+            TextView name = new TextView(this);
+            name.setText((hidden ? "🚫 " : "") + s.getName() + (failed ? " ⚠" : ""));
+            ScreenUtil.setTextSize(name, R.dimen.sm_text_body);
+            name.setTextColor(getColor(hidden ? R.color.sm_text_dim : R.color.sm_text));
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            row.addView(name, lp);
+
+            TextView btnHide = (TextView) LayoutInflater.from(this)
+                    .inflate(R.layout.item_tab, row, false);
+            btnHide.setText(hidden ? "显示" : "隐藏");
+            addFocus(btnHide);
+            btnHide.setOnClickListener(v -> {
+                com.seanming.player.util.SiteManager.setHidden(s.getKey(), !hidden);
+                renderSiteManage();
+            });
+            row.addView(btnHide);
+
+            TextView btnUp = (TextView) LayoutInflater.from(this)
+                    .inflate(R.layout.item_tab, row, false);
+            btnUp.setText("↑");
+            btnUp.setEnabled(idx > 0);
+            addFocus(btnUp);
+            btnUp.setOnClickListener(v -> {
+                if (idx <= 0) return;
+                java.util.Collections.swap(keys, idx, idx - 1);
+                com.seanming.player.util.SiteManager.setOrder(keys);
+                renderSiteManage();
+            });
+            row.addView(btnUp);
+
+            TextView btnDown = (TextView) LayoutInflater.from(this)
+                    .inflate(R.layout.item_tab, row, false);
+            btnDown.setText("↓");
+            btnDown.setEnabled(idx < ordered.size() - 1);
+            addFocus(btnDown);
+            btnDown.setOnClickListener(v -> {
+                if (idx >= ordered.size() - 1) return;
+                java.util.Collections.swap(keys, idx, idx + 1);
+                com.seanming.player.util.SiteManager.setOrder(keys);
+                renderSiteManage();
+            });
+            row.addView(btnDown);
+
+            siteManageContainer.addView(row);
+        }
+    }
+
+    // ================= 配置备份与恢复 / 问题反馈 =================
+
+    private void doBackup() {
+        ThreadUtils.io(() -> {
+            try {
+                final com.seanming.player.util.BackupManager.ExportResult res =
+                        com.seanming.player.util.BackupManager.export(this);
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    final String json = res.json;
+                    new AlertDialog.Builder(SettingsActivity.this)
+                            .setTitle("备份成功")
+                            .setMessage("备份文件已保存:\n" + res.file.getAbsolutePath()
+                                    + "\n\n也可以复制备份内容到剪贴板(同样可用于恢复):")
+                            .setPositiveButton("复制到剪贴板", (d, w) -> copyToClipboard("茗影院备份", json))
+                            .setNegativeButton("关闭", null)
+                            .show();
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    Toast.makeText(SettingsActivity.this, "备份失败: " + t.getMessage(),
+                            Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void copyToClipboard(String label, String text) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text));
+            Toast.makeText(this, "已复制到剪贴板", Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "复制失败", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** 恢复配置: 先选备份文件或剪贴板, 确认后应用并重新加载接口 */
+    private void doRestore() {
+        final List<java.io.File> files = com.seanming.player.util.BackupManager.listBackups(this);
+        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                getSystemService(CLIPBOARD_SERVICE);
+        boolean hasClip = cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
+                && cm.getPrimaryClip().getItemCount() > 0
+                && cm.getPrimaryClip().getItemAt(0).getText() != null
+                && cm.getPrimaryClip().getItemAt(0).getText().toString().trim().startsWith("{");
+        final String clipJson = hasClip ? cm.getPrimaryClip().getItemAt(0).getText().toString() : null;
+
+        final List<String> labels = new java.util.ArrayList<>();
+        for (java.io.File f : files) labels.add("备份文件: " + f.getName());
+        if (hasClip) labels.add("从剪贴板恢复");
+        if (labels.isEmpty()) {
+            Toast.makeText(this, "没有找到备份文件, 也可以先复制备份内容到剪贴板再恢复",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选择要恢复的备份")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    try {
+                        final String json = which < files.size()
+                                ? com.seanming.player.util.BackupManager.readFile(files.get(which))
+                                : clipJson;
+                        String desc = com.seanming.player.util.BackupManager.describe(json);
+                        new AlertDialog.Builder(SettingsActivity.this)
+                                .setTitle("确认恢复配置")
+                                .setMessage(desc + "\n\n恢复会覆盖相同项并合并收藏/历史(不会删除现有数据), 确定继续?")
+                                .setPositiveButton("恢复", (dd, ww) -> applyRestore(json))
+                                .setNegativeButton("取消", null)
+                                .show();
+                    } catch (Throwable t) {
+                        Toast.makeText(SettingsActivity.this, "读取备份失败: " + t.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void applyRestore(final String json) {
+        ThreadUtils.io(() -> {
+            String summary;
+            try {
+                summary = com.seanming.player.util.BackupManager.restore(this, json);
+            } catch (Throwable t) {
+                runOnUiThread(() -> {
+                    if (!isFinishing()) Toast.makeText(SettingsActivity.this,
+                            "恢复失败: " + t.getMessage(), Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
+            final String okSummary = summary;
+            ApiConfig.get().reloadAfterRestore(new ThreadUtils.Callback<Boolean>() {
+                @Override
+                public void onResult(Boolean ok) {
+                    runOnUiThread(() -> {
+                        if (isFinishing()) return;
+                        Toast.makeText(SettingsActivity.this, "配置已恢复: " + okSummary,
+                                Toast.LENGTH_LONG).show();
+                        refreshAfterRestore();
+                    });
+                }
+
+                @Override
+                public void onError(Throwable t) {
+                    runOnUiThread(() -> {
+                        if (isFinishing()) return;
+                        Toast.makeText(SettingsActivity.this,
+                                "设置已恢复, 但接口加载失败: " + t.getMessage(), Toast.LENGTH_LONG).show();
+                        refreshAfterRestore();
+                    });
+                }
+            });
+        });
+    }
+
+    private void refreshAfterRestore() {
+        etApiUrl.setText(PrefUtils.get(PrefUtils.K_API_URL, ""));
+        refreshStatus();
+        renderApiSources();
+        renderLiveSection();
+        renderAutoLive();
+        renderPlayToggles();
+        renderDataSection();
+        renderStyleSections();
+        renderTextScale();
+        renderSiteManage();
+        renderSplashSettings();
+        renderPlayerSection();
+    }
+
+    private void doExportFeedback() {
+        final String path = com.seanming.player.util.DiagnosticLog.export(this);
+        if (path == null) {
+            Toast.makeText(this, "导出失败", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String text = com.seanming.player.util.DiagnosticLog.buildReport(this);
+        new AlertDialog.Builder(this)
+                .setTitle("问题反馈 / 诊断日志")
+                .setMessage("已导出诊断日志到:\n" + path
+                        + "\n\n把该文件发给开发者即可帮助定位问题; 也可以直接复制报告内容:")
+                .setPositiveButton("复制报告", (d, w) -> copyToClipboard("茗影院诊断报告", text))
+                .setNegativeButton("关闭", null)
+                .show();
     }
 
     /** 渲染播放器内核选择 (Exo/IJK) + IJK 解码模式 (硬解/软解) */
@@ -514,6 +843,46 @@ public class SettingsActivity extends AppCompatActivity {
         addDataButton("清空收藏", () -> {
             AppDatabase.get(this).favoriteDao().clear();
         });
+
+        // ---- 配置备份 / 恢复 ----
+        TextView bkLabel = new TextView(this);
+        bkLabel.setText("配置备份与恢复 (接口源 / 直播源 / 设置 / 收藏 / 历史)");
+        ScreenUtil.setTextSize(bkLabel, R.dimen.sm_text_label);
+        bkLabel.setTextColor(getColor(R.color.sm_text));
+        bkLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        bkLabel.setPadding(0, 16, 0, 4);
+        dataContainer.addView(bkLabel);
+
+        LinearLayout bkRow = new LinearLayout(this);
+        bkRow.setOrientation(LinearLayout.HORIZONTAL);
+        dataContainer.addView(bkRow);
+        TextView btnBackup = (TextView) LayoutInflater.from(this)
+                .inflate(R.layout.item_tab, bkRow, false);
+        btnBackup.setText("备份配置");
+        addFocus(btnBackup);
+        btnBackup.setOnClickListener(v -> doBackup());
+        bkRow.addView(btnBackup);
+        TextView btnRestore = (TextView) LayoutInflater.from(this)
+                .inflate(R.layout.item_tab, bkRow, false);
+        btnRestore.setText("恢复配置");
+        addFocus(btnRestore);
+        btnRestore.setOnClickListener(v -> doRestore());
+        bkRow.addView(btnRestore);
+
+        // ---- 诊断日志 / 问题反馈 ----
+        TextView fbLabel = new TextView(this);
+        fbLabel.setText("问题反馈 (导出设备信息与最近错误日志到本机文件)");
+        ScreenUtil.setTextSize(fbLabel, R.dimen.sm_text_label);
+        fbLabel.setTextColor(getColor(R.color.sm_text));
+        fbLabel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        fbLabel.setPadding(0, 16, 0, 4);
+        dataContainer.addView(fbLabel);
+        TextView btnFeedback = (TextView) LayoutInflater.from(this)
+                .inflate(R.layout.item_tab, dataContainer, false);
+        btnFeedback.setText("导出诊断日志");
+        addFocus(btnFeedback);
+        btnFeedback.setOnClickListener(v -> doExportFeedback());
+        dataContainer.addView(btnFeedback);
     }
 
     /** 生成一个数据清理按钮(确认后执行) */

@@ -95,6 +95,7 @@ public class HistoryActivity extends AppCompatActivity {
                 .setMessage("确定清空全部观看历史？")
                 .setPositiveButton("清空", (d, w) -> {
                     AppDatabase.get(this).historyDao().clear();
+                    com.seanming.player.data.EpisodeProgress.clear();
                     reload();
                 })
                 .setNegativeButton("取消", null)

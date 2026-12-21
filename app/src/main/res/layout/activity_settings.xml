@@ -234,6 +234,21 @@
                 android:layout_marginTop="10dp"
                 android:orientation="horizontal" />
 
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:textSize="@dimen/sm_text_small"
+                android:textColor="@color/sm_text_dim"
+                android:text="开机直接进入直播 (开屏后跳过首页, 默认关)" />
+
+            <LinearLayout
+                android:id="@+id/autoLiveContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal" />
+
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
@@ -351,7 +366,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:orientation="horizontal" />
+                android:orientation="vertical" />
 
             <View
                 android:layout_width="match_parent"
@@ -438,6 +453,36 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:orientation="horizontal" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="24dp"
+                android:background="@color/sm_live_divider" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:text="站点管理"
+                android:textSize="@dimen/sm_text_title"
+                android:textColor="@color/sm_text"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textSize="@dimen/sm_text_small"
+                android:textColor="@color/sm_text_dim"
+                android:text="隐藏不想看的站点 / 用上下调整站点顺序; 加载失败的站点会自动排到后面" />
+
+            <LinearLayout
+                android:id="@+id/siteManageContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical" />
 
             <View
                 android:layout_width="match_parent"

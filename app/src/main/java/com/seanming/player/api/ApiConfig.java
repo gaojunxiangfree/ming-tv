@@ -559,6 +559,27 @@ public class ApiConfig {
         }
     }
 
+    /** 恢复备份后调用: 清空内存缓存, 按恢复后的 Pref 重新加载接口与直播源 */
+    public void reloadAfterRestore(ThreadUtils.Callback<Boolean> callback) {
+        apiSources = null;
+        liveSources = null;
+        apiUrl = "";
+        loaded = false;
+        sites.clear();
+        liveGroups.clear();
+        liveEpgUrls.clear();
+        apiLiveUrls.clear();
+        apiLiveHeaders.clear();
+        parses.clear();
+        globalHeaders.clear();
+        SpiderManager.clear();
+        try {
+            loadLiveSources();
+        } catch (Throwable ignored) {
+        }
+        loadLast(callback);
+    }
+
     /** 启动时尝试加载上次配置; 无配置时优先加载用户默认源, 失败回退到内置源 */
     public void loadLast(ThreadUtils.Callback<Boolean> callback) {
         getSources();                      // 先跑一次内置源迁移(失效地址替换/移除)

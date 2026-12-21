@@ -15,6 +15,21 @@ public class PrefUtils {
 
     public static void put(String key, String value) { sp.edit().putString(key, value).apply(); }
     public static String get(String key, String def) { return sp.getString(key, def); }
+    /** 删除指定前缀的所有键(如清空分集进度 ep_prog_) */
+    public static void removePrefix(String prefix) {
+        if (sp == null) return;
+        SharedPreferences.Editor ed = sp.edit();
+        for (String k : sp.getAll().keySet()) {
+            if (k.startsWith(prefix)) ed.remove(k);
+        }
+        ed.apply();
+    }
+
+    /** 导出全部配置键值(配置备份用) */
+    public static java.util.Map<String, ?> getAll() {
+        return sp == null ? new java.util.HashMap<>() : sp.getAll();
+    }
+
     public static void putBool(String key, boolean v) { sp.edit().putBoolean(key, v).apply(); }
     public static boolean getBool(String key, boolean def) { return sp.getBoolean(key, def); }
     public static void putLong(String key, long v) { sp.edit().putLong(key, v).apply(); }
@@ -95,6 +110,22 @@ public class PrefUtils {
     public static final String K_SPLASH_TTS_ON = "splash_tts_on";
     /** 自定义播报内容(为空则播报默认问候语) */
     public static final String K_SPLASH_TTS_TEXT = "splash_tts_text";
+
+    /** 用户手动选择的播放线路偏好(按 站点+影片 记忆) */
+    public static String lineKey(String siteKey, String vodId) {
+        return "k_line_" + siteKey + "_" + vodId;
+    }
+
+    /** 被隐藏的站点 key 列表(JSON 数组), 站点管理用 */
+    public static final String K_HIDDEN_SITES = "hidden_sites";
+    /** 站点自定义排序(JSON 数组, 按 key 顺序) */
+    public static final String K_SITE_ORDER = "site_order";
+    /** 接口源健康状态(JSON: url -> 延迟ms / -1 失败) */
+    public static final String K_SOURCE_HEALTH = "source_health";
+    /** 直播收藏频道(JSON 数组: group|name) */
+    public static final String K_LIVE_FAV = "live_fav_channels";
+    /** 开机直接进直播: "1"开 / "0"关(默认) */
+    public static final String K_AUTO_LIVE = "auto_start_live";
 
     /** 默认播放器内核 */
     public static final String PLAYER_EXO = "exo";

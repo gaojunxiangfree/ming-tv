@@ -59,6 +59,11 @@ public class HomeActivity extends AppCompatActivity {
     private VodAdapter adapter;
     private Site currentSite;
     private List<VodClass> classes = new ArrayList<>();
+    /** 首页「继续观看」区域 */
+    private View continueBar;
+    private RecyclerView rvContinue;
+    private com.seanming.player.ui.adapter.ContinueAdapter continueAdapter;
+    private final List<com.seanming.player.data.HistoryRecord> continueRecords = new ArrayList<>();
     /** homeContent 返回的推荐位; 仅当非空时才显示"主页"Tab */
     private List<Vod> homeList = new ArrayList<>();
     /** Tab 下标偏移: 显示"主页"Tab 时为 1, 否则为 0 */
@@ -102,6 +107,35 @@ public class HomeActivity extends AppCompatActivity {
         tvStatus = findViewById(R.id.tvStatus);
         tvSiteName = findViewById(R.id.tvSiteName);
         tvUpdateDate = findViewById(R.id.tvUpdateDate);
+
+        // 继续观看横向列表
+        continueBar = findViewById(R.id.continueBar);
+        rvContinue = findViewById(R.id.rvContinue);
+        continueAdapter = new com.seanming.player.ui.adapter.ContinueAdapter();
+        rvContinue.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(
+                this, androidx.recyclerview.widget.LinearLayoutManager.HORIZONTAL, false));
+        rvContinue.setAdapter(continueAdapter);
+        continueAdapter.setOnItemClickListener(new com.seanming.player.ui.adapter.ContinueAdapter.OnItemClickListener() {
+            @Override
+            public void onClick(com.seanming.player.data.HistoryRecord r) {
+                resumePlay(r);
+            }
+
+            @Override
+            public void onLongClick(com.seanming.player.data.HistoryRecord r) {
+                new AlertDialog.Builder(HomeActivity.this)
+                        .setTitle("删除记录")
+                        .setMessage("从「继续观看」移除《" + r.vodName + "》？")
+                        .setPositiveButton("删除", (d, w) -> {
+                            com.seanming.player.data.AppDatabase.get(HomeActivity.this)
+                                    .historyDao().delete(r.id);
+                            com.seanming.player.data.EpisodeProgress.removeFor(r.siteKey, r.vodId);
+                            reloadContinue();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            }
+        });
 
         adapter = new VodAdapter();
         // 根据屏幕宽度动态计算列数, 适配投影仪/电视等不同分辨率(投影仪上海报更大)
@@ -187,6 +221,7 @@ public class HomeActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        reloadContinue();
         // 配置尚未加载完时由 loadHome 的回调负责加载, 这里不重复触发
         if (!ApiConfig.get().isLoaded()) return;
         // 设置页可能切换了接口或站点, 用 key 比较避免引用陷阱
@@ -205,6 +240,39 @@ public class HomeActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         clockHandler.removeCallbacks(clockTicker);
+    }
+
+    /** 刷新首页「继续观看」: 取有进度且未看完的最近记录 */
+    private void reloadContinue() {
+        try {
+            List<com.seanming.player.data.HistoryRecord> all =
+                    com.seanming.player.data.AppDatabase.get(this).historyDao().all();
+            continueRecords.clear();
+            for (com.seanming.player.data.HistoryRecord r : all) {
+                if (r == null || r.position <= 0) continue;
+                if (r.duration > 0 && r.position >= r.duration - 2000) continue;
+                continueRecords.add(r);
+                if (continueRecords.size() >= 10) break;
+            }
+            continueAdapter.submit(continueRecords);
+            continueBar.setVisibility(continueRecords.isEmpty() ? View.GONE : View.VISIBLE);
+        } catch (Exception e) {
+            continueBar.setVisibility(View.GONE);
+        }
+    }
+
+    /** 点击继续观看: 打开详情页并自动续播上次那一集 */
+    private void resumePlay(com.seanming.player.data.HistoryRecord r) {
+        Vod vod = new Vod();
+        vod.vod_id = r.vodId;
+        vod.vod_name = r.vodName;
+        vod.vod_pic = r.vodPic;
+        vod.siteKey = r.siteKey;
+        Intent i = new Intent(this, DetailActivity.class);
+        i.putExtra("vod", vod);
+        i.putExtra("siteKey", r.siteKey);
+        i.putExtra("resume", true);
+        startActivity(i);
     }
 
     @Override
@@ -248,9 +316,15 @@ public class HomeActivity extends AppCompatActivity {
 
     private void initSite() {
         Site target = ApiConfig.get().getHomeSite();
-        if (target == null) {
-            showStatus(getString(R.string.msg_no_api));
-            return;
+        // 当前首页站点被隐藏或不存在时, 自动换到排序第一的可用站点
+        if (target == null || com.seanming.player.util.SiteManager.isHidden(target.getKey())) {
+            List<Site> avail = com.seanming.player.util.SiteManager.apply(ApiConfig.get().getSites());
+            if (avail.isEmpty()) {
+                showStatus(getString(R.string.msg_no_api));
+                return;
+            }
+            target = avail.get(0);
+            ApiConfig.get().setHomeSite(target.getKey());
         }
         // 去重: onResume 与 loadLast 回调可能同时触发同一站点的首页加载,
         // 重复请求会在单连接限速下互相抢带宽, 让首页慢一倍
@@ -270,35 +344,63 @@ public class HomeActivity extends AppCompatActivity {
         // 部分网盘/爬虫站点首次初始化要 30 秒: 超时后给出可操作提示, 避免用户以为卡死
         clockHandler.removeCallbacks(slowTipRunnable);
         clockHandler.postDelayed(slowTipRunnable, 15000);
+        final String siteKey = currentSite.getKey();
         ThreadUtils.io(() -> {
+            // 秒开: 先展示上次缓存, 再后台拉最新数据
+            Result cached = com.seanming.player.util.HomeCache.load(this, siteKey);
+            if (cached != null) {
+                ThreadUtils.main(() -> {
+                    if (isFinishing()) return;
+                    if (currentSite != null && siteKey.equals(currentSite.getKey())) {
+                        applyHomeResult(cached, true);
+                    }
+                });
+            }
             Result r = SpiderManager.homeContent(currentSite);
             android.util.Log.e("HomeActivity", "homeContent: error=" + r.hasError() + " msg=" + r.msg + " classes=" + r.classes.size() + " list=" + (r.list == null ? -1 : r.list.size()));
             ThreadUtils.main(() -> {
                 homeLoading = false;
                 clockHandler.removeCallbacks(slowTipRunnable);
+                if (isFinishing()) return;
                 if (r.hasError()) {
-                    showStatus(getString(R.string.msg_load_failed) + ": " + r.msg);
+                    com.seanming.player.util.SiteManager.markSiteResult(siteKey, false);
+                    com.seanming.player.util.DiagnosticLog.log("Home",
+                            "homeContent fail site=" + siteKey + " msg=" + r.msg);
+                    if (cached != null) {
+                        showStatus("网络加载失败, 当前显示缓存内容（下拉/重进可刷新）");
+                    } else {
+                        showStatus(getString(R.string.msg_load_failed) + ": " + r.msg);
+                    }
                     return;
                 }
-                classes = r.classes;
-                homeList = r.list == null ? new ArrayList<>() : r.list;
-                // 只有该源真的返回了推荐位, 才显示"主页"Tab
-                buildTabs(!homeList.isEmpty());
-                if (classes.isEmpty() && homeList.isEmpty()) {
-                    showStatus("无分类");
-                    return;
-                }
-                // 有推荐位默认停在"主页", 否则直接进第一个分类
-                selectTab(0);
+                com.seanming.player.util.SiteManager.markSiteResult(siteKey, true);
+                com.seanming.player.util.HomeCache.save(this, siteKey, r);
+                applyHomeResult(r, false);
             });
         });
     }
 
+    /** 应用首页数据: 缓存/网络共用; fromCache=true 时静默展示不打断用户 */
+    private void applyHomeResult(Result r, boolean fromCache) {
+        classes = r.classes == null ? new ArrayList<>() : r.classes;
+        homeList = r.list == null ? new ArrayList<>() : r.list;
+        // 只有该源真的返回了推荐位, 才显示"主页"Tab
+        buildTabs(!homeList.isEmpty());
+        currentTabIndex = -1;
+        if (classes.isEmpty() && homeList.isEmpty()) {
+            if (!fromCache) showStatus("无分类");
+            return;
+        }
+        // 有推荐位默认停在"主页", 否则直接进第一个分类
+        selectTab(0);
+    }
+
     /** 顶部"换源"弹窗: 双列网格列出所有可切换站点, 选中后切换首页站点并重新加载 */
     private void showSiteDialog() {
-        List<Site> sites = ApiConfig.get().getSites();
+        // 过滤已隐藏站点, 按自定义顺序排列, 失败的站点自动降权到后面
+        List<Site> sites = com.seanming.player.util.SiteManager.apply(ApiConfig.get().getSites());
         if (sites == null || sites.isEmpty()) {
-            Toast.makeText(this, "暂无可切换站点", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "暂无可切换站点(可在设置-站点管理中显示)", Toast.LENGTH_SHORT).show();
             return;
         }
         final String homeKey = currentSite != null ? currentSite.getKey() : "";
@@ -334,7 +436,8 @@ public class HomeActivity extends AppCompatActivity {
             final boolean active = s.getKey().equals(homeKey);
             TextView item = (TextView) LayoutInflater.from(this)
                     .inflate(R.layout.item_tab, row, false);
-            item.setText(s.getName() + (active ? "  ●当前" : ""));
+            boolean failed = com.seanming.player.util.SiteManager.isSiteFailed(s.getKey());
+            item.setText(s.getName() + (failed ? " ⚠" : "") + (active ? "  ●当前" : ""));
             item.setSelected(active);
             item.setSingleLine(true);
             item.setEllipsize(TextUtils.TruncateAt.END);

@@ -67,6 +67,8 @@ public class FastSearchActivity extends AppCompatActivity {
      * 结果本来就是边搜边回填, 60 秒只是"还在等慢源"的上限, 不影响先看到的结果.
      */
     private static final long WATCHDOG_MS = 60000L;
+    /** 单站点超时: 慢站点到点直接跳过, 不阻塞其它站点出结果 */
+    private static final long SITE_TIMEOUT_MS = 12000L;
 
     private EditText etKeyword;
     private RecyclerView rvResult;
@@ -81,6 +83,12 @@ public class FastSearchActivity extends AppCompatActivity {
     private String filterKey = null;
     /** 已出结果的来源 key -> 展示名(保持命中顺序) */
     private final Map<String, String> hitSources = new LinkedHashMap<>();
+    /** 各来源命中条数(去重后) */
+    private final Map<String, Integer> hitCounts = new LinkedHashMap<>();
+    /** 已加入结果的去重集合: 来源|vodId (同源重复条目只保留一条) */
+    private final Set<String> seenKeys = new HashSet<>();
+    /** 单站点超时调度 */
+    private java.util.concurrent.ScheduledExecutorService siteTimer;
 
     /** 本次搜索的线程池 */
     private ExecutorService pool;
@@ -179,6 +187,10 @@ public class FastSearchActivity extends AppCompatActivity {
             pool.shutdownNow();
             pool = null;
         }
+        if (siteTimer != null) {
+            siteTimer.shutdownNow();
+            siteTimer = null;
+        }
         if (watchdogTask != null) {
             watchdog.removeCallbacks(watchdogTask);
             watchdogTask = null;
@@ -198,6 +210,8 @@ public class FastSearchActivity extends AppCompatActivity {
 
         all.clear();
         hitSources.clear();
+        hitCounts.clear();
+        seenKeys.clear();
         filterKey = null;
         adapter.submitList(new ArrayList<>());
         rebuildSourceChips();
@@ -214,30 +228,56 @@ public class FastSearchActivity extends AppCompatActivity {
 
         final AtomicInteger pending = new AtomicInteger(totalSites);
         pool = Executors.newFixedThreadPool(SEARCH_THREADS);
+        siteTimer = Executors.newSingleThreadScheduledExecutor();
         for (final Site site : targets) {
-            pool.execute(() -> {
-                if (gen != generation.get()) return;
-                try {
-                    Result r = searchOne(site, keyword, gen);
-                    if (gen != generation.get()) return;
-                    if (r != null && r.list != null && !r.list.isEmpty()) {
-                        final List<Vod> vods = new ArrayList<>(r.list);
-                        for (Vod v : vods) v.siteKey = site.getKey();
-                        runOnUiThread(() -> {
-                            if (gen == generation.get()) addResults(site, vods);
-                        });
-                    } else {
-                        Log.w(TAG, "search no result on " + site.getKey() + ": "
-                                + (r == null ? "null" : r.msg));
-                    }
-                } catch (Throwable t) {
-                    Log.w(TAG, "search fail on " + site.getKey() + ": " + t.getMessage());
-                } finally {
+            // 站点级完成标记: 结果/超时/异常只生效一次; 慢站点 12 秒超时后直接跳过, 不阻塞整体
+            final java.util.concurrent.atomic.AtomicBoolean done =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            final Runnable finishOne = () -> {
+                if (done.compareAndSet(false, true)) {
                     if (pending.decrementAndGet() == 0) {
                         runOnUiThread(() -> {
                             if (gen == generation.get()) finishSearch(keyword);
                         });
                     }
+                }
+            };
+            final java.util.concurrent.ScheduledFuture<?> timer = siteTimer.schedule(() -> {
+                if (done.compareAndSet(false, true)) {
+                    Log.w(TAG, "site timeout(" + SITE_TIMEOUT_MS + "ms): " + site.getKey());
+                    com.seanming.player.util.DiagnosticLog.log("Search",
+                            "site timeout(" + SITE_TIMEOUT_MS + "ms): " + site.getKey());
+                    if (pending.decrementAndGet() == 0) {
+                        runOnUiThread(() -> {
+                            if (gen == generation.get()) finishSearch(keyword);
+                        });
+                    }
+                }
+            }, SITE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            pool.execute(() -> {
+                if (gen != generation.get() || done.get()) return;
+                try {
+                    Result r = searchOne(site, keyword, gen);
+                    if (gen != generation.get() || done.get()) return;
+                    if (r != null && r.list != null && !r.list.isEmpty()) {
+                        final List<Vod> vods = new ArrayList<>(r.list);
+                        for (Vod v : vods) v.siteKey = site.getKey();
+                        runOnUiThread(() -> {
+                            if (gen != generation.get() || done.get()) return;
+                            addResults(site, vods);
+                            timer.cancel(false);
+                            finishOne.run();
+                        });
+                    } else {
+                        Log.w(TAG, "search no result on " + site.getKey() + ": "
+                                + (r == null ? "null" : r.msg));
+                        timer.cancel(false);
+                        finishOne.run();
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "search fail on " + site.getKey() + ": " + t.getMessage());
+                    timer.cancel(false);
+                    finishOne.run();
                 }
             });
         }
@@ -334,31 +374,44 @@ public class FastSearchActivity extends AppCompatActivity {
     /** 主线程: 追加某来源的结果(增量回填, 不整表刷新) */
     private void addResults(Site site, List<Vod> vods) {
         String name = site.getName() == null ? site.getKey() : site.getName();
-        hitSources.put(site.getKey(), name);
+        // 同源聚合去重: 同一站点返回的重复条目(相同 vodId/片名)只保留一条
+        List<Vod> fresh = new ArrayList<>();
         for (Vod v : vods) {
+            String idPart = (v.vod_id != null && !v.vod_id.isEmpty())
+                    ? v.vod_id : (v.vod_name == null ? "" : v.vod_name.trim());
+            String dedupeKey = site.getKey() + "|" + idPart;
+            if (!seenKeys.add(dedupeKey)) continue;
             v.vod_remarks = "【" + name + "】" + (v.vod_remarks == null ? "" : v.vod_remarks);
             all.add(new Item(v, site.getKey()));
+            fresh.add(v);
         }
+        if (fresh.isEmpty()) return;
+        hitSources.put(site.getKey(), name);
+        hitCounts.put(site.getKey(), fresh.size());
         rebuildSourceChips();
         if (filterKey == null) {
-            adapter.appendList(vods);
-        } else {
+            adapter.appendList(fresh);
+        } else if (filterKey.equals(site.getKey())) {
             applyFilter();
         }
         updateProgress();
     }
 
-    /** 顶部进度: 搜索(命中源数/总源数), 与影视仓同款 */
+    /** 顶部进度: 搜索(命中源数/总源数) + 总条数, 与影视仓同款 */
     private void updateProgress() {
-        tvProgress.setText("搜索(" + hitSources.size() + "/" + totalSites + ")");
+        String base = "搜索(" + hitSources.size() + "/" + totalSites + ")";
+        if (!all.isEmpty()) base += " · 共 " + all.size() + " 条";
+        tvProgress.setText(base);
     }
 
-    /** 顶部来源筛选条: 全部 + 各命中源 */
+    /** 顶部来源筛选条: 全部 + 各命中源(带每站命中数) */
     private void rebuildSourceChips() {
         sourceContainer.removeAllViews();
-        addChip("全部", null);
+        addChip("全部(" + all.size() + ")", null);
         for (Map.Entry<String, String> e : hitSources.entrySet()) {
-            addChip(e.getValue(), e.getKey());
+            Integer cnt = hitCounts.get(e.getKey());
+            String label = e.getValue() + (cnt == null ? "" : "(" + cnt + ")");
+            addChip(label, e.getKey());
         }
     }
 

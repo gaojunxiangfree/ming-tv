@@ -164,7 +164,13 @@ public class SplashActivity extends AppCompatActivity {
 
     private void goHome() {
         if (isFinishing()) return;
-        startActivity(new Intent(SplashActivity.this, HomeActivity.class));
+        // 设置里开启"开机直接进入直播"时, 开屏后直接进直播页
+        if ("1".equals(PrefUtils.get(PrefUtils.K_AUTO_LIVE, "0"))) {
+            startActivity(new Intent(SplashActivity.this,
+                    com.seanming.player.ui.live.LiveActivity.class));
+        } else {
+            startActivity(new Intent(SplashActivity.this, HomeActivity.class));
+        }
         finish();
     }
 

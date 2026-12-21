@@ -73,6 +73,12 @@ public class DetailActivity extends AppCompatActivity {
     private volatile int previewEpisodeIndex = -1;
     /** 选集适配器, 用于同步选中高亮 */
     private EpisodeAdapter episodeAdapter;
+    /** 线路 tab 文本(测速后回填延迟, 选中态用 tag 判断) */
+    private final Map<String, TextView> flagTabViews = new java.util.HashMap<>();
+    /** 用户手动选过线路: 测速结果不再自动覆盖 */
+    private boolean flagChosenByUser;
+    /** 线路测速代次: 忽略过期的测速回调 */
+    private int speedTestGen = 0;
 
     // ---- 小窗预览 ----
     private android.widget.FrameLayout previewFrame;
@@ -720,9 +726,15 @@ public class DetailActivity extends AppCompatActivity {
                 }
             }
         }
+        // 用户为该剧手动选过的线路优先(即使从首页进入也沿用)
+        String manualFlag = PrefUtils.get(PrefUtils.lineKey(vod.siteKey, vod.vod_id), null);
         if (resumeFlag != null) {
             currentFlag = resumeFlag;
             currentEpisodes = vod.playFlags.get(resumeFlag);
+        } else if (manualFlag != null && vod.playFlags.containsKey(manualFlag)) {
+            currentFlag = manualFlag;
+            currentEpisodes = vod.playFlags.get(manualFlag);
+            flagChosenByUser = true;
         } else {
             // 默认线路优选"直链可播"(m3u8/mp4 等)的线路: 对齐 iOS 版 StreamResolver,
             // 绕开苹果CMS 防红跳转页(如 share/xxx 返回 HTML), 保证 iOS 源首次进入即可直接播放
@@ -743,10 +755,71 @@ public class DetailActivity extends AppCompatActivity {
         // 从历史记录进入时, 自动续播到上次的集
         if (resumeFromHistory && resumeFlag != null) {
             play(resumeIndex);
+        } else {
+            // 自动测速: 给线路 tab 标延迟, 并在当前线路明显慢/不可用时切到最快线路
+            startLineSpeedTest();
         }
     }
 
+    /** 并行探测各线路首字节延迟, 自动选择最快可用线路(用户手动选过则只展示延迟不切) */
+    private void startLineSpeedTest() {
+        if (vod == null || vod.playFlags == null || vod.playFlags.size() <= 1) return;
+        final int gen = ++speedTestGen;
+        final String initialFlag = currentFlag;
+        final boolean userChosen = flagChosenByUser;
+        com.seanming.player.util.LineSpeedTester.test(site, vod.playFlags, result -> runOnUiThread(() -> {
+            if (gen != speedTestGen || isFinishing() || isDestroyed()) return;
+            for (Map.Entry<String, TextView> e : flagTabViews.entrySet()) {
+                Long lat = result.latency.get(e.getKey());
+                String label = e.getKey();
+                if (lat != null && lat >= 0) {
+                    label = e.getKey() + " · " + lat + "ms";
+                } else if (lat != null && lat == com.seanming.player.util.LineSpeedTester.FAIL) {
+                    label = e.getKey() + " · 不可用";
+                }
+                e.getValue().setText(label);
+            }
+            if (userChosen || flagChosenByUser) return;
+            if (!TextUtils.equals(initialFlag, currentFlag)) return;
+            if (result.order.isEmpty()) return;
+            String best = result.order.get(0);
+            if (best.equals(currentFlag)) return;
+            Long cur = result.latency.get(currentFlag);
+            Long bestLat = result.latency.get(best);
+            long curLat = cur == null ? com.seanming.player.util.LineSpeedTester.UNKNOWN : cur;
+            if (curLat == com.seanming.player.util.LineSpeedTester.UNKNOWN) return; // 爬虫线路无法直接测速
+            if (bestLat == null || bestLat < 0) return;
+            // 当前线路响应还行(1.5s 内)或没比最快慢 2 倍以上, 不打扰
+            if (curLat >= 0 && curLat <= 1500) return;
+            if (curLat >= 0 && curLat < bestLat * 2) return;
+            switchLineInternal(best);
+            android.widget.Toast.makeText(this,
+                    "已自动选择最快线路: " + best + " (" + bestLat + "ms)", android.widget.Toast.LENGTH_SHORT).show();
+        }));
+    }
+
+    /** 切换当前线路: 更新选集/高亮/小窗预览(手动点 tab 与自动测速共用) */
+    private void switchLineInternal(String flag) {
+        if (vod == null || vod.playFlags == null || !vod.playFlags.containsKey(flag)) return;
+        currentFlag = flag;
+        currentEpisodes = vod.playFlags.get(flag);
+        if (episodesReversed && currentEpisodes != null && currentEpisodes.size() > 1) {
+            currentEpisodes = new ArrayList<>(currentEpisodes);
+            java.util.Collections.reverse(currentEpisodes);
+        }
+        if (currentEpisodes != null && !currentEpisodes.isEmpty()
+                && currentEpisodeIndex >= currentEpisodes.size()) {
+            currentEpisodeIndex = currentEpisodes.size() - 1;
+        }
+        for (Map.Entry<String, TextView> e : flagTabViews.entrySet()) {
+            e.getValue().setSelected(e.getKey().equals(flag));
+        }
+        buildEpisodeGrid(currentEpisodes);
+        refreshPreview();
+    }
+
     private void buildFlagTabs() {
+        flagTabViews.clear();
         if (vod.playFlags.size() <= 1) return;
         // 线路选择行放入横向滚动容器: 賤片源等有 12+ 条线路,
         // 若用普通 LinearLayout 会被父宽挤压导致文字换行、按钮被撑高.
@@ -769,6 +842,8 @@ public class DetailActivity extends AppCompatActivity {
             tv.setFocusable(true);
             tv.setClickable(true);
             tv.setSelected(flag.equals(currentFlag));
+            tv.setTag(flag);
+            flagTabViews.put(flag, tv);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.setMargins(0, 0, 16, 0);
@@ -782,27 +857,11 @@ public class DetailActivity extends AppCompatActivity {
                 }
             });
             tv.setOnClickListener(v -> {
-                currentFlag = flag;
-                currentEpisodes = vod.playFlags.get(flag);
-                if (episodesReversed && currentEpisodes != null && currentEpisodes.size() > 1) {
-                    currentEpisodes = new ArrayList<>(currentEpisodes);
-                    java.util.Collections.reverse(currentEpisodes);
-                }
-                // 新线路集数可能更少: 当前集夹到有效范围
-                if (currentEpisodes != null && !currentEpisodes.isEmpty()
-                        && currentEpisodeIndex >= currentEpisodes.size()) {
-                    currentEpisodeIndex = currentEpisodes.size() - 1;
-                }
-                // 更新选中状态
-                for (int i = 0; i < row.getChildCount(); i++) {
-                    View child = row.getChildAt(i);
-                    if (child instanceof TextView) {
-                        ((TextView) child).setSelected(((TextView) child).getText().toString().equals(flag));
-                    }
-                }
-                buildEpisodeGrid(currentEpisodes);
-                // 切换线路后刷新小窗预览
-                refreshPreview();
+                // 记录用户手动选择: 记忆到该剧, 后续进入默认沿用; 并取消尚未返回的自动测速
+                flagChosenByUser = true;
+                speedTestGen++;
+                PrefUtils.put(PrefUtils.lineKey(vod.siteKey, vod.vod_id), flag);
+                switchLineInternal(flag);
             });
             row.addView(tv);
         }
@@ -1014,6 +1073,9 @@ public class DetailActivity extends AppCompatActivity {
             AppDatabase.get(this).favoriteDao().remove(favId());
         } else {
             AppDatabase.get(this).favoriteDao().add(f);
+            // 记录收藏时的总集数作为基线, 后续检测到更多集时提示"更新至第X集"
+            com.seanming.player.util.FavoriteUpdateChecker.recordBaseline(favId(),
+                    com.seanming.player.util.FavoriteUpdateChecker.countEpisodes(vod));
         }
         refreshFavorite();
     }

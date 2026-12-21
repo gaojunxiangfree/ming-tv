@@ -112,6 +112,11 @@ public class App extends Application {
         final Thread.UncaughtExceptionHandler def = Thread.getDefaultUncaughtExceptionHandler();
         final Thread main = getMainLooper().getThread();
         Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
+            try {
+                com.seanming.player.util.DiagnosticLog.log("Crash",
+                        "thread=" + thread.getName() + " " + e.getClass().getName() + ": " + e.getMessage(), e);
+            } catch (Throwable ignored) {
+            }
             // 只在爬虫自建的后台线程上兜底. 主线程一旦被吞掉异常, Looper 会退出,
             // 界面将永久卡死, 因此主线程仍交给系统崩溃重启.
             if (thread != main && isNativeLoadFailure(e)) {

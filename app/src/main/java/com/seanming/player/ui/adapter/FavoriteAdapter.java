@@ -46,7 +46,21 @@ public class FavoriteAdapter extends RecyclerView.Adapter<FavoriteAdapter.VH> {
     public void onBindViewHolder(@NonNull VH h, int position) {
         Favorite f = items.get(position);
         h.name.setText(f.vodName == null ? "" : f.vodName);
-        h.remarks.setText(f.vodRemarks == null ? "" : f.vodRemarks);
+        // 有更新时显示"更新至第X集"角标(高亮色), 否则显示收藏时的备注
+        int latest = com.seanming.player.util.FavoriteUpdateChecker.getLatest(f.id);
+        boolean hasUpdate = com.seanming.player.util.FavoriteUpdateChecker.hasUpdate(f.id);
+        if (hasUpdate && latest > 0) {
+            String orig = f.vodRemarks == null ? "" : f.vodRemarks;
+            h.remarks.setText("更新至第" + latest + "集" + (orig.isEmpty() ? "" : " · " + orig));
+            h.remarks.setTextColor(h.itemView.getResources().getColor(R.color.sm_primary));
+        } else if (latest > 0) {
+            h.remarks.setText("共" + latest + "集" + (f.vodRemarks == null || f.vodRemarks.isEmpty()
+                    ? "" : " · " + f.vodRemarks));
+            h.remarks.setTextColor(h.itemView.getResources().getColor(R.color.sm_text_dim));
+        } else {
+            h.remarks.setText(f.vodRemarks == null ? "" : f.vodRemarks);
+            h.remarks.setTextColor(h.itemView.getResources().getColor(R.color.sm_text_dim));
+        }
         ImageUtil.loadPoster(h.poster, f.vodPic);
         h.itemView.setOnClickListener(v -> { if (listener != null) listener.onClick(f); });
         h.btnDelete.setOnClickListener(v -> { if (listener != null) listener.onDelete(f); });

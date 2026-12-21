@@ -281,7 +281,23 @@ public class SearchActivity extends AppCompatActivity {
         historyContainer.removeAllViews();
         historyTitleBar.setVisibility(history.isEmpty() ? View.GONE : View.VISIBLE);
         for (String word : history) {
-            historyContainer.addView(buildWordItem(word, v -> doSearch(word)));
+            TextView item = buildWordItem(word, v -> doSearch(word));
+            // 长按删除单条搜索历史(遥控器友好)
+            item.setOnLongClickListener(v -> {
+                new androidx.appcompat.app.AlertDialog.Builder(this)
+                        .setTitle("删除搜索历史")
+                        .setMessage("删除「" + word + "」？")
+                        .setPositiveButton("删除", (d, w) -> {
+                            List<String> list = loadHistoryList();
+                            list.remove(word);
+                            PrefUtils.put(PrefUtils.K_SEARCH_HISTORY, new Gson().toJson(list));
+                            renderHistory();
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+                return true;
+            });
+            historyContainer.addView(item);
         }
     }
 

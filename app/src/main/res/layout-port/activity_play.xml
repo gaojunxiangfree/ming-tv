@@ -465,6 +465,7 @@
                         android:id="@+id/btnAudio"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginRight="10dp"
                         android:background="@drawable/bg_button_selector"
                         android:paddingLeft="14dp"
                         android:paddingTop="6dp"
@@ -474,6 +475,20 @@
                         android:text="音轨"
                         android:textSize="@dimen/sm_text_body"
                         android:textColor="@color/sm_text" />
+
+                    <TextView
+                        android:id="@+id/btnSleep"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_button_selector"
+                        android:paddingLeft="14dp"
+                        android:paddingTop="6dp"
+                        android:paddingRight="14dp"
+                        android:paddingBottom="6dp"
+                        android:focusable="true"
+                        android:text="定时 关"
+                        android:textSize="@dimen/sm_text_body"
+                        android:textColor="@color/sm_text_dim" />
                 </LinearLayout>
             </HorizontalScrollView>
         </LinearLayout>

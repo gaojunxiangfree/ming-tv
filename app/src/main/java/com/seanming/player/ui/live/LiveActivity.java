@@ -105,6 +105,12 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
     /** 回看临时覆盖的频道名(回看结束后恢复直播) */
     private String lookbackChannelName;
 
+    /** 上次播放的频道名(收藏置顶重排后仍能准确恢复) */
+    private static final String K_LIVE_CH_NAME = "live_last_channel_name";
+    /** 长按 OK 收藏频道: 按下时间 / 是否已触发长按 */
+    private long centerDownTime;
+    private boolean centerLongHandled;
+
     /** 直播源是异步加载的, 空列表时定时重试 */
     private int retryCount = 0;
     private static final int MAX_RETRY = 8;
@@ -153,6 +159,8 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
                 // 当前线路拉不到流: 连续失败两次才记为死链, 之后加载列表时剔除
                 LiveHealth.reportFailure(ch.currentUrl());
                 ch.urlIndex++;
+                Toast.makeText(LiveActivity.this, "线路超时, 切换备用线路 " + (ch.urlIndex + 1) + "/"
+                        + ch.urls.size(), Toast.LENGTH_SHORT).show();
                 playChannel(ch);
                 return;
             }
@@ -247,6 +255,8 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         // (焦点落回当前频道时跳过重播, 避免呼出面板/回滚列表时无谓重连)
         channelAdapter.setOnFocus(this::onChannelFocused);
         channelAdapter.setOnClick(this::playChannel);
+        channelAdapter.setOnLongClick(this::toggleChannelFav);
+        channelAdapter.setFavChecker(this::isChannelFav);
 
         groupAdapter = new LiveGroupAdapter();
         rvGroups.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
@@ -286,7 +296,7 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         int gi = Math.max(0, Math.min(currentGroup, groups.size() - 1));
         currentGroup = gi;
         groupAdapter.setSelected(gi);
-        currentChannels = groups.get(gi).channels;
+        currentChannels = pinFavorites(groups.get(gi).channels);
         channelAdapter.submit(currentChannels);
         int sel = -1;
         for (int i = 0; i < currentChannels.size(); i++) {
@@ -360,12 +370,19 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         currentChannels = groups.get(index).channels;
         channelAdapter.submit(currentChannels);
         currentChannel = -1;
-        // 记忆: 正在显示该分组时, 恢复上次在该分组停留的频道
+        // 记忆: 正在显示该分组时, 恢复上次在该分组停留的频道(优先按频道名, 收藏置顶重排后仍准确)
         int rememberChannel = currentGroup == PrefUtils.getInt(PrefUtils.K_LIVE_GROUP, -1)
                 ? PrefUtils.getInt(PrefUtils.K_LIVE_CHANNEL, 0) : 0;
+        String rememberName = currentGroup == PrefUtils.getInt(PrefUtils.K_LIVE_GROUP, -1)
+                ? PrefUtils.get(K_LIVE_CH_NAME, "") : "";
         if (!currentChannels.isEmpty()) {
             int target = rememberChannel >= 0 && rememberChannel < currentChannels.size()
                     ? rememberChannel : 0;
+            if (rememberName != null && !rememberName.isEmpty()) {
+                for (int i = 0; i < currentChannels.size(); i++) {
+                    if (rememberName.equals(currentChannels.get(i).name)) { target = i; break; }
+                }
+            }
             // 默认落在 CCTV1(综合), 保证"打开直播就能看 CCTV"
             if (target == 0) {
                 int cctv = indexOfCctv1(currentChannels);
@@ -438,15 +455,21 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
             // 记忆当前分组与频道, 供下次进入直播页恢复
             PrefUtils.putInt(PrefUtils.K_LIVE_GROUP, currentGroup);
             PrefUtils.putInt(PrefUtils.K_LIVE_CHANNEL, idx);
+            PrefUtils.put(K_LIVE_CH_NAME, ch.name == null ? "" : ch.name);
         }
         tvChannelName.setText(ch.name);
         // 优先用探测过能播的线路: 同一频道往往挂了十几条镜像, 第一条经常是死链
         if (!LiveHealth.isAlive(ch.currentUrl())) {
+            int before = ch.urlIndex;
             for (int i = 0; i < ch.urls.size(); i++) {
                 if (LiveHealth.isAlive(ch.urls.get(i))) {
                     ch.urlIndex = i;
                     break;
                 }
+            }
+            if (ch.urlIndex != before) {
+                Toast.makeText(this, "已切换到可用线路 " + (ch.urlIndex + 1) + "/"
+                        + ch.urls.size(), Toast.LENGTH_SHORT).show();
             }
         }
         String url = ch.currentUrl();
@@ -1028,14 +1051,123 @@ public class LiveActivity extends AppCompatActivity implements RotatablePage {
         return false;
     }
 
+    // ================= 频道收藏(置顶) =================
+
+    private java.util.Set<String> loadFavs() {
+        java.util.Set<String> set = new java.util.HashSet<>();
+        try {
+            String s = PrefUtils.get(PrefUtils.K_LIVE_FAV, "");
+            if (s != null && !s.isEmpty()) {
+                java.lang.reflect.Type t = new com.google.gson.reflect.TypeToken<java.util.List<String>>() {}.getType();
+                java.util.List<String> list = new com.google.gson.Gson().fromJson(s, t);
+                if (list != null) set.addAll(list);
+            }
+        } catch (Throwable ignored) {
+        }
+        return set;
+    }
+
+    private void saveFavs(java.util.Set<String> set) {
+        PrefUtils.put(PrefUtils.K_LIVE_FAV, new com.google.gson.Gson().toJson(new java.util.ArrayList<>(set)));
+    }
+
+    private String favKey(LiveChannel ch) {
+        String g = (groups != null && currentGroup >= 0 && currentGroup < groups.size()
+                && groups.get(currentGroup).name != null) ? groups.get(currentGroup).name : "";
+        return g + "|" + (ch == null || ch.name == null ? "" : ch.name);
+    }
+
+    private boolean isChannelFav(LiveChannel ch) {
+        return ch != null && loadFavs().contains(favKey(ch));
+    }
+
+    /** 收藏置顶: 当前分组中已收藏频道排到最前, 其余保持原有顺序 */
+    private List<LiveChannel> pinFavorites(List<LiveChannel> src) {
+        if (src == null) return new ArrayList<>();
+        java.util.Set<String> favs = loadFavs();
+        if (favs.isEmpty()) return src;
+        List<LiveChannel> star = new ArrayList<>();
+        List<LiveChannel> normal = new ArrayList<>();
+        for (LiveChannel c : src) {
+            if (favs.contains(favKey(c))) star.add(c);
+            else normal.add(c);
+        }
+        if (star.isEmpty()) return src;
+        star.addAll(normal);
+        return star;
+    }
+
+    private void toggleChannelFav(LiveChannel ch) {
+        if (ch == null || currentChannels == null) return;
+        java.util.Set<String> favs = loadFavs();
+        String key = favKey(ch);
+        boolean added;
+        if (favs.contains(key)) {
+            favs.remove(key);
+            added = false;
+        } else {
+            favs.add(key);
+            added = true;
+        }
+        saveFavs(favs);
+        Toast.makeText(this, added ? "已收藏, 置顶显示" : "已取消收藏", Toast.LENGTH_SHORT).show();
+        LiveChannel playing = currentChannelObj();
+        currentChannels = pinFavorites(currentChannels);
+        channelAdapter.submit(currentChannels);
+        if (playing != null) {
+            int idx = currentChannels.indexOf(playing);
+            if (idx >= 0) {
+                currentChannel = idx;
+                channelAdapter.setSelected(idx);
+                PrefUtils.putInt(PrefUtils.K_LIVE_CHANNEL, idx);
+            }
+        }
+    }
+
+    /** 面板可见时, 当前获得焦点的频道(长按 OK 收藏用) */
+    private LiveChannel focusedChannel() {
+        try {
+            View f = rvChannels.getFocusedChild();
+            if (f == null) return null;
+            int pos = rvChannels.getChildAdapterPosition(f);
+            if (pos >= 0 && pos < currentChannels.size()) return currentChannels.get(pos);
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     // ================= 遥控按键 =================
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        int code = event.getKeyCode();
+        // 面板内频道列表: 短按 OK 收起面板, 长按 OK 收藏/取消收藏当前焦点频道
+        if (panelVisible && focusInPanel() && !focusInGroups()
+                && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) {
+                    centerDownTime = android.os.SystemClock.uptimeMillis();
+                    centerLongHandled = false;
+                    return true;
+                }
+                if (!centerLongHandled
+                        && android.os.SystemClock.uptimeMillis() - centerDownTime > 550) {
+                    centerLongHandled = true;
+                    LiveChannel ch = focusedChannel();
+                    if (ch != null) toggleChannelFav(ch);
+                }
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                if (!centerLongHandled) hidePanel();
+                centerLongHandled = false;
+                return true;
+            }
+            return true;
+        }
         if (event.getAction() != KeyEvent.ACTION_DOWN) {
             return super.dispatchKeyEvent(event);
         }
-        int code = event.getKeyCode();
 
         // 数字键选台
         if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {

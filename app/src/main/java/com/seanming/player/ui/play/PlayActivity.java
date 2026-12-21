@@ -36,6 +36,7 @@ import com.seanming.player.data.HistoryRecord;
 import com.seanming.player.spider.SpiderManager;
 import com.seanming.player.ui.RotatablePage;
 import com.seanming.player.ui.adapter.EpisodeAdapter;
+import com.seanming.player.util.LineSpeedTester;
 import com.seanming.player.util.OkHttpUtil;
 import com.seanming.player.util.PrefUtils;
 import com.seanming.player.util.ScreenUtil;
@@ -152,6 +153,31 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
     private TextView btnOutro;
     private TextView btnDefault;
     private TextView btnAudio;
+    private TextView btnSleep;
+    /** 睡眠定时: 截止时间戳(0=未启用) 与 "本集播完停止" 标记 */
+    private long sleepAt = 0;
+    private boolean sleepAtEpisodeEnd = false;
+    private final Handler sleepHandler = new Handler(Looper.getMainLooper());
+    private final Runnable sleepTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (sleepAt <= 0) return;
+            long left = sleepAt - System.currentTimeMillis();
+            if (left <= 0) {
+                sleepAt = 0;
+                sleepAtEpisodeEnd = false;
+                updateSleepButton();
+                if (kernel != null) kernel.pause();
+                Toast.makeText(PlayActivity.this, "定时关闭已到，已暂停播放", Toast.LENGTH_LONG).show();
+                showGesture("⏰ 定时关闭，已暂停播放");
+                hideHandler.removeCallbacks(hideGestureRunnable);
+                hideHandler.postDelayed(hideGestureRunnable, 2000);
+                return;
+            }
+            updateSleepButton();
+            sleepHandler.postDelayed(this, 1000);
+        }
+    };
     private TextView tvTopInfo;
     /** 缓冲/加载中浮层: 卡顿缓冲时屏幕中央显示加载动画 + 当前网速 */
     private View loadingView;
@@ -386,6 +412,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         btnOutro = findViewById(R.id.btnOutro);
         btnDefault = findViewById(R.id.btnDefault);
         btnAudio = findViewById(R.id.btnAudio);
+        btnSleep = findViewById(R.id.btnSleep);
+        if (btnSleep != null) btnSleep.setOnClickListener(v -> showSleepTimerDialog());
         tvTopInfo = findViewById(R.id.tvTopInfo);
         loadingView = findViewById(R.id.loadingView);
         tvLoadingSpeed = findViewById(R.id.tvLoadingSpeed);
@@ -551,6 +579,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         setupFocusAnim(btnOutro);
         setupFocusAnim(btnDefault);
         setupFocusAnim(btnAudio);
+        setupFocusAnim(btnSleep);
         setupFocusAnim(findViewById(R.id.btnEpisodes));
         setupFocusAnim(btnMore);
 
@@ -570,6 +599,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         initPlayer();
         updatePlayPauseLabel();
         playCurrent();
+        maybeAutoSelectFastestLine();
         // 首次进入不弹控制层(倍速/快进那一栏), 画面直接全屏播放;
         // 点一下画面或按遥控器方向键即可唤出控制条
         hideControls();
@@ -686,6 +716,14 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             @Override
             public void onStateChanged(int state) {
                 if (state == PlayerKernel.STATE_ENDED) {
+                    if (sleepAtEpisodeEnd) {
+                        // 本集播完停止: 不自动下一集/循环, 停在结尾并清除定时
+                        sleepAtEpisodeEnd = false;
+                        updateSleepButton();
+                        if (kernel != null) kernel.pause();
+                        Toast.makeText(PlayActivity.this, "本集已播完，定时关闭", Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     if (loopOn) {
                         // 循环播放: 回到本集开头重播
                         seekToTarget(0);
@@ -735,6 +773,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 // 两个内核都播不了: 同一部片的其它线路先顶上(很多采集站有多条线路,
                 // 单条线路挂掉时不该让用户自己去选集面板里试)
                 if (switchToNextLine("当前线路无法播放，已自动切换线路")) return;
+                com.seanming.player.util.DiagnosticLog.log("Play", "play failed: " + message
+                        + " vod=" + (vod != null ? vod.vod_name : "-"));
                 Toast.makeText(PlayActivity.this, "播放失败: " + message, Toast.LENGTH_LONG).show();
             }
 
@@ -795,30 +835,63 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             List<Vod.Episode> eps = e.getValue();
             if (eps == null || eps.isEmpty()) continue;
             if (!isDirectUrl(eps.get(0).url)) continue;
-            triedFlags.add(f);
-            flag = f;
-            episodes = eps;
-            // 新线路集数可能更少: 序号夹到有效范围
-            if (index >= episodes.size()) index = episodes.size() - 1;
-            if (index < 0) index = 0;
-            kernelFellBack = false;
-            posHandler.removeCallbacks(stallRunnable);
-            // 选集面板与页码范围按新线路重建
-            if (episodeAdapter != null) {
-                // 适配器持有的是选集数据副本, 换线后必须一起替换, 否则点选集还会播旧线路
-                episodeAdapter.submit(episodes, index);
-                buildEpisodeRangeRow();
-                selectEpisodeRange(index / EPISODE_RANGE_SIZE);
-            }
-            // 换线保持当前进度续播(刚进播放页还没播起来时沿用本集的开播位置)
-            long p = kernel != null ? kernel.getPosition() : 0;
-            if (p <= 0) p = currentStartPos;
-            refreshResumePos = Math.max(0, p);
-            Toast.makeText(this, reason + ": " + f, Toast.LENGTH_SHORT).show();
-            playCurrent();
-            return true;
+            if (switchToLine(f, reason)) return true;
         }
         return false;
+    }
+
+    /** 切换到指定线路并保持当前集/进度续播 */
+    private boolean switchToLine(String targetFlag, String reason) {
+        if (vod == null || vod.playFlags == null) return false;
+        List<Vod.Episode> eps = vod.playFlags.get(targetFlag);
+        if (eps == null || eps.isEmpty()) return false;
+        triedFlags.add(targetFlag);
+        flag = targetFlag;
+        episodes = eps;
+        // 新线路集数可能更少: 序号夹到有效范围
+        if (index >= episodes.size()) index = episodes.size() - 1;
+        if (index < 0) index = 0;
+        kernelFellBack = false;
+        posHandler.removeCallbacks(stallRunnable);
+        // 选集面板与页码范围按新线路重建
+        if (episodeAdapter != null) {
+            // 适配器持有的是选集数据副本, 换线后必须一起替换, 否则点选集还会播旧线路
+            episodeAdapter.submit(episodes, index);
+            buildEpisodeRangeRow();
+            selectEpisodeRange(index / EPISODE_RANGE_SIZE);
+        }
+        // 换线保持当前进度续播(刚进播放页还没播起来时沿用本集的开播位置)
+        long p = kernel != null ? kernel.getPosition() : 0;
+        if (p <= 0) p = currentStartPos;
+        refreshResumePos = Math.max(0, p);
+        Toast.makeText(this, reason + ": " + targetFlag, Toast.LENGTH_SHORT).show();
+        playCurrent();
+        return true;
+    }
+
+    /**
+     * 起播后后台测速: 当前线路明显比其它线路慢(>2 倍且超过 1.5s)或不可达时自动切到最快线路.
+     * 用户为该剧手动选过线路时尊重用户选择, 不自动切换.
+     */
+    private void maybeAutoSelectFastestLine() {
+        if (vod == null || vod.playFlags == null || vod.playFlags.size() <= 1 || site == null) return;
+        String manual = PrefUtils.get(PrefUtils.lineKey(site.getKey(), vod.vod_id), null);
+        if (manual != null && !manual.isEmpty()) return;
+        final String initialFlag = flag;
+        LineSpeedTester.test(site, vod.playFlags, result -> runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (!initialFlag.equals(flag)) return; // 期间已自动换线, 不再干预
+            if (result.order.isEmpty()) return;
+            String best = result.order.get(0);
+            if (best.equals(flag)) return;
+            Long cur = result.latency.get(flag);
+            if (cur == null || cur == LineSpeedTester.UNKNOWN) return; // 爬虫线路无法测速
+            Long bestLat = result.latency.get(best);
+            if (bestLat == null || bestLat < 0) return;
+            if (cur >= 0 && cur <= 1500) return; // 当前够快
+            if (cur >= 0 && cur < bestLat * 2) return;
+            switchToLine(best, "已自动选择最快线路(" + bestLat + "ms)");
+        }));
     }
 
     /** 播放页「内核」按钮: 持久化切换 Exo <-> IJK 并重放 */
@@ -1486,8 +1559,86 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
      * 遥控器按键拦截: 支持投影仪/电视遥控器的方向键与媒体键控制播放.
      * 控制层隐藏(全屏播放)时, 方向键直接控制播放; 控制层显示时交给焦点系统导航.
      */
+    /** 长按快进/快退状态: 短按 10s, 长按 2x→4x 加速预览目标时间, 松手才真正 seek */
+    private int holdSeekDir = 0;
+    private long holdSeekStart = 0;
+    private long holdSeekTarget = -1;
+    private final Handler holdSeekHandler = new Handler(Looper.getMainLooper());
+    private final Runnable holdSeekTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (holdSeekDir == 0 || kernel == null) return;
+            long elapsed = System.currentTimeMillis() - holdSeekStart;
+            float mult = elapsed >= 2000 ? 4f : 2f;
+            long dur = kernel.getDuration();
+            // 每 250ms 一次, 倍速相对"10s/次快进": 2x = 20s/s, 4x = 40s/s
+            holdSeekTarget += (long) (holdSeekDir * 10000L * mult * 0.25f);
+            if (holdSeekTarget < 0) holdSeekTarget = 0;
+            if (dur > 0 && holdSeekTarget > dur) holdSeekTarget = dur;
+            showGesture((holdSeekDir > 0 ? "⏩ 快进 " : "⏪ 快退 ") + (int) mult + "x  "
+                    + formatMs(holdSeekTarget) + (dur > 0 ? "  /  " + formatMs(dur) : ""));
+            hideHandler.removeCallbacks(hideGestureRunnable);
+            holdSeekHandler.postDelayed(this, 250);
+        }
+    };
+
+    private void startHoldSeek(int dir) {
+        holdSeekDir = dir;
+        holdSeekStart = System.currentTimeMillis();
+        long dur = kernel != null ? kernel.getDuration() : 0;
+        long cur;
+        if (seekTargetPos >= 0 && System.currentTimeMillis() - seekTargetAt < 3000) {
+            cur = seekTargetPos;
+        } else {
+            cur = kernel != null ? kernel.getPosition() : 0;
+        }
+        if (cur < 0) cur = 0;
+        if (dur > 0 && cur > dur) cur = dur;
+        holdSeekTarget = cur;
+        holdSeekHandler.removeCallbacks(holdSeekTicker);
+        holdSeekHandler.postDelayed(holdSeekTicker, 300);
+    }
+
+    /** 松手: 长按已推进则一次性 seek 到预览目标; 短按在按下时已即时 seek */
+    private void finishHoldSeek() {
+        if (holdSeekDir == 0) return;
+        holdSeekHandler.removeCallbacks(holdSeekTicker);
+        long target = holdSeekTarget;
+        boolean advanced = target >= 0 && Math.abs(target - seekTargetPos) > 100;
+        holdSeekDir = 0;
+        holdSeekTarget = -1;
+        if (advanced) {
+            seekToTarget(target);
+            hideHandler.removeCallbacks(hideGestureRunnable);
+            hideHandler.postDelayed(hideGestureRunnable, 800);
+        }
+        resetAutoHide();
+    }
+
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        // 长按快进/快退: 媒体键始终接管; 方向键仅在控制层隐藏(全屏观看)时接管
+        int kc0 = event.getKeyCode();
+        boolean isDpadSeek = kc0 == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                || kc0 == android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
+        boolean isMediaSeek = kc0 == android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                || kc0 == android.view.KeyEvent.KEYCODE_MEDIA_REWIND;
+        if (isMediaSeek || (isDpadSeek && !controlsVisible)) {
+            int dir = (kc0 == android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+                    || kc0 == android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) ? 1 : -1;
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+                resetAutoHide();
+                if (event.getRepeatCount() == 0) {
+                    seekBy(dir * 10000L);
+                    startHoldSeek(dir);
+                }
+                return true;
+            } else if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                finishHoldSeek();
+                return true;
+            }
+            return true;
+        }
         if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
             // 任意按键操作都重新计时: 控制层停留 5 秒无操作才隐藏
             resetAutoHide();
@@ -1524,7 +1675,9 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                         hideControls();
                         return true;
                     }
-                    break;
+                    // 浮层都收起后再按返回: 弹确认框, 防误触退出播放
+                    showExitConfirm();
+                    return true;
             }
             // 全屏播放(控制层隐藏)时, 遥控器方向键直接控制播放
             if (!controlsVisible) {
@@ -1550,6 +1703,70 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /** 睡眠定时: 30/60/90 分钟后暂停播放, 或本集播完停止 */
+    private void showSleepTimerDialog() {
+        hideHandler.removeCallbacks(hideRunnable);
+        final String[] labels = {"关闭", "30 分钟后停止", "60 分钟后停止", "90 分钟后停止", "本集播完停止"};
+        new AlertDialog.Builder(this)
+                .setTitle("睡眠定时")
+                .setItems(labels, (d, which) -> {
+                    sleepHandler.removeCallbacks(sleepTicker);
+                    if (which == 0) {
+                        sleepAt = 0;
+                        sleepAtEpisodeEnd = false;
+                        Toast.makeText(this, "已关闭睡眠定时", Toast.LENGTH_SHORT).show();
+                    } else if (which >= 1 && which <= 3) {
+                        int minutes = which == 1 ? 30 : (which == 2 ? 60 : 90);
+                        sleepAt = System.currentTimeMillis() + minutes * 60_000L;
+                        sleepAtEpisodeEnd = false;
+                        sleepHandler.post(sleepTicker);
+                        Toast.makeText(this, minutes + " 分钟后自动停止播放", Toast.LENGTH_SHORT).show();
+                    } else if (which == 4) {
+                        sleepAt = 0;
+                        sleepAtEpisodeEnd = true;
+                        Toast.makeText(this, "本集播完后将停止播放", Toast.LENGTH_SHORT).show();
+                    }
+                    updateSleepButton();
+                    resetAutoHide();
+                })
+                .setOnCancelListener(d -> resetAutoHide())
+                .show();
+    }
+
+    private void updateSleepButton() {
+        if (btnSleep == null) return;
+        if (sleepAtEpisodeEnd) {
+            btnSleep.setText("定时 本集后");
+            btnSleep.setTextColor(getResources().getColor(R.color.sm_primary));
+        } else if (sleepAt > 0) {
+            long leftMin = Math.max(1, (sleepAt - System.currentTimeMillis() + 59_000L) / 60_000L);
+            btnSleep.setText("定时 " + leftMin + "分");
+            btnSleep.setTextColor(getResources().getColor(R.color.sm_primary));
+        } else {
+            btnSleep.setText("定时 关");
+            btnSleep.setTextColor(getResources().getColor(R.color.sm_text_dim));
+        }
+    }
+
+    /** 返回键二次确认: 继续播放(默认) / 退出播放, 避免误触直接退出 */
+    private void showExitConfirm() {
+        if (isFinishing() || isDestroyed()) return;
+        hideHandler.removeCallbacks(hideRunnable);
+        new AlertDialog.Builder(this)
+                .setTitle("退出播放")
+                .setMessage("确定要退出当前播放吗？")
+                .setPositiveButton("继续播放", (d, w) -> {
+                    d.dismiss();
+                    resetAutoHide();
+                })
+                .setNegativeButton("退出播放", (d, w) -> {
+                    d.dismiss();
+                    finish();
+                })
+                .setOnCancelListener(d -> resetAutoHide())
+                .show();
     }
 
     private void updatePlayPauseLabel() {
@@ -1889,9 +2106,18 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         } else if (!launchStartPosUsed && launchStartPos > 0 && index == launchIndex) {
             startPos = launchStartPos;
         } else {
-            HistoryRecord history = AppDatabase.get(this).historyDao().find(vod.siteKey + "|" + vod.vod_id);
-            if (history != null && history.flag.equals(flag) && history.episodeIndex == index) {
-                startPos = history.position;
+            // 优先取这一集自己的历史进度(换集后切回旧集也能续播)
+            com.seanming.player.data.EpisodeProgress.Info epProg =
+                    com.seanming.player.data.EpisodeProgress.get(vod.siteKey, vod.vod_id, flag, index);
+            if (epProg != null && epProg.position > 0) {
+                startPos = epProg.position;
+                // 已播到结尾: 视为看完, 从头播放
+                if (epProg.duration > 0 && epProg.position >= epProg.duration - 2000) startPos = 0;
+            } else {
+                HistoryRecord history = AppDatabase.get(this).historyDao().find(vod.siteKey + "|" + vod.vod_id);
+                if (history != null && flag.equals(history.flag) && history.episodeIndex == index) {
+                    startPos = history.position;
+                }
             }
         }
         // 外部传入的 startPos 只用一次: 换集后不能再带着上一集的位置
@@ -1915,6 +2141,7 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
                 } catch (Throwable t) {
                     // 部分爬虫(如带加固原生库的站点)解析时会抛异常, 不能让播放页直接崩掉
                     android.util.Log.e("PlayActivity", "playerContent 异常: " + t);
+                    com.seanming.player.util.DiagnosticLog.log("Play", "playerContent exception", t);
                 }
                 if (r != null) {
                     android.util.Log.i("PlayActivity", "playerContent flag=" + flag + " ep.url=" + ep.url
@@ -2183,6 +2410,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         alive = false;
         hideHandler.removeCallbacks(hideRunnable);
         hideHandler.removeCallbacks(hideGestureRunnable);
+        holdSeekHandler.removeCallbacks(holdSeekTicker);
+        sleepHandler.removeCallbacks(sleepTicker);
         if (kernel != null) {
             PlayerSession session = PlayerSession.get();
             if (adoptedKernel && session.handedOver) {
@@ -2230,5 +2459,8 @@ public class PlayActivity extends AppCompatActivity implements RotatablePage {
         r.duration = kernel.getDuration();
         r.updateTime = System.currentTimeMillis();
         AppDatabase.get(this).historyDao().upsert(r);
+        // 同步记录本集进度: 切回旧集时从上次位置续播
+        com.seanming.player.data.EpisodeProgress.save(vod.siteKey, vod.vod_id, flag, index,
+                r.episodeName, r.position, r.duration);
     }
 }
